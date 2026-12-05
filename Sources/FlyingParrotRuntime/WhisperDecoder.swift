@@ -9,6 +9,7 @@ public enum RecognitionError: Error, Equatable {
 
 protocol WindowDecoder: Sendable {
     func words(for window: DecodeWindow, pcm: [Float]) async throws -> [TimedWord]
+    func rawText(sessionID: UUID, pcm: [Float]) async throws -> String
     func discard(sessionID: UUID) async
 }
 
@@ -54,15 +55,34 @@ public actor WhisperDecoder: WindowDecoder {
         state = nil; self.sessionID = nil
     }
 
-    func words(for window: DecodeWindow, pcm: [Float]) async throws -> [TimedWord] {
+    private func decode<T>(id: UUID, _ operation: (OpaquePointer, AbortFlag) throws -> T) async throws -> T {
         let flag = AbortFlag()
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
-            if sessionID != window.sessionID {
+            if sessionID != id || state == nil {
                 if let old = sessionID { discard(sessionID: old) }
-                state = whisper_init_state(context); sessionID = window.sessionID
+                state = whisper_init_state(context); sessionID = id
             }
-            guard let state, pcm.count == window.decoderSamples.count else { throw RecognitionError.decoderFailed }
+            guard let state else { throw RecognitionError.decoderFailed }
+            return try operation(state, flag)
+        }, onCancel: { flag.cancel() })
+    }
+
+    func rawText(sessionID: UUID, pcm: [Float]) async throws -> String {
+        guard pcm.contains(where: { $0 != 0 }) else { return "" }
+        return try await decode(id: sessionID) { state, flag in
+            try infer(pcm, state: state, abort: flag, aligned: false)
+            let text = (0..<whisper_full_n_segments_from_state(state)).map {
+                String(cString: whisper_full_get_segment_text_from_state(state, $0))
+            }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw RecognitionError.decoderFailed }
+            return text
+        }
+    }
+
+    func words(for window: DecodeWindow, pcm: [Float]) async throws -> [TimedWord] {
+        try await decode(id: window.sessionID) { state, flag in
+            guard pcm.count == window.decoderSamples.count else { throw RecognitionError.decoderFailed }
             let start = window.decoderSamples.lowerBound
             var result = [TimedWord]()
             let spans = Self.phraseRanges(in: pcm)
@@ -79,7 +99,7 @@ public actor WhisperDecoder: WindowDecoder {
                 return try transcribe(pcm, at: start, state: state, abort: flag)
             }
             return result
-        }, onCancel: { flag.cancel() })
+        }
     }
 
     // Whisper detects one language per call. Re-detect after an interior pause,
@@ -108,13 +128,13 @@ public actor WhisperDecoder: WindowDecoder {
         return spans
     }
 
-    private func transcribe(_ pcm: [Float], at start: Int64, state: OpaquePointer, abort: AbortFlag) throws -> [TimedWord] {
-        guard pcm.contains(where: { $0 != 0 }) else { return [] }
+    private func infer(_ pcm: [Float], state: OpaquePointer, abort: AbortFlag, aligned: Bool) throws {
+        guard pcm.count <= Int(Int32.max) else { throw RecognitionError.decoderFailed }
         // whisper.cpp skips inputs under 100 ms. Padding never extends the source clock.
         let input = pcm.count < 1_760 ? pcm + Array(repeating: 0, count: 1_760 - pcm.count) : pcm
         var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         p.translate = false; p.language = nil; p.detect_language = false // nil = detect AND transcribe
-        p.no_context = true; p.token_timestamps = true; p.split_on_word = true; p.max_len = 1
+        p.no_context = true; p.token_timestamps = aligned; p.split_on_word = aligned; p.max_len = aligned ? 1 : 0
         p.no_timestamps = false; p.print_realtime = false; p.print_progress = false; p.print_timestamps = false
         p.debug_mode = false; p.suppress_nst = true
         p.abort_callback_user_data = Unmanaged.passUnretained(abort).toOpaque()
@@ -124,6 +144,11 @@ public actor WhisperDecoder: WindowDecoder {
         }
         try Task.checkCancellation()
         guard status == 0 else { throw RecognitionError.decoderFailed }
+    }
+
+    private func transcribe(_ pcm: [Float], at start: Int64, state: OpaquePointer, abort: AbortFlag) throws -> [TimedWord] {
+        guard pcm.contains(where: { $0 != 0 }) else { return [] }
+        try infer(pcm, state: state, abort: abort, aligned: true)
         var result = [TimedWord]()
         for i in 0..<whisper_full_n_segments_from_state(state) {
             let text = String(cString: whisper_full_get_segment_text_from_state(state, i)).trimmingCharacters(in: .whitespacesAndNewlines)

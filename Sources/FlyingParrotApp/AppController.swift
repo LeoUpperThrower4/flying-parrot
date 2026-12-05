@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import AVFoundation
 import FlyingParrotCore
 import FlyingParrotRuntime
@@ -26,6 +27,8 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     var sourceHint: String { sourceActive ? "Fonte selecionada e conectada; o campo precisa aceitar texto marcado." : "Instale e selecione a fonte Flying Parrot para marcar texto no cursor." }
     private let writes = PendingHistoryWrites()
     private var terminating = false
+    private var pendingRecordings = [PendingRecording]()
+    private var recovering = false
     private let indicator = Indicator(), models = ModelStore()
     private var store: TextStore?, runtime: LiveDictation?, installTask: Task<Void, Never>?, helperHash: Data?
     private var keys: GlobalHotkey?, assigned: Hotkey?, recorder: Any?, status: NSStatusItem?, settings: NSWindow?, onboarding: NSWindow?
@@ -67,6 +70,12 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { ready ? openPreferences() : openSetup() }; return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !pendingRecordings.isEmpty {
+            let alert = NSAlert(); alert.messageText = "Descartar o áudio pendente e sair?"
+            alert.informativeText = "O áudio só está na memória. Para tentar transcrevê-lo, volte ao menu do Flying Parrot."
+            alert.addButton(withTitle: "Voltar"); alert.addButton(withTitle: "Descartar e sair")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         terminating = true; cancel(); keys?.suspend()
         guard !writes.isEmpty else { return .terminateNow }
         Task { await writes.drain(); sender.reply(toApplicationShouldTerminate: true) }
@@ -90,7 +99,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         case MicrophoneError.permission: return "Permita o microfone nos Ajustes do Sistema."
         case MicrophoneError.invalidPCM: return "O microfone enviou áudio em um formato ou tempo inesperado. Tente outra entrada nas configurações."
         case RecognitionError.audioBacklog: return "O reconhecimento não acompanhou a captura. Tente ditar um trecho mais curto."
-        case RecognitionError.invalidAlignment, DictationError.invalidWordAlignment: return "O reconhecimento não conseguiu alinhar as palavras ao áudio. Tente repetir o trecho."
+        case is PendingRecording: return "O áudio capturado está na memória. Use “Recuperar ditado” no menu antes de sair."
         case DictationError.ambiguousCommitBoundary: return "Não foi possível juntar a prévia ao texto já confirmado. Confira o campo antes de continuar."
         case is RecognitionError: return "O reconhecimento local não conseguiu concluir. Tente um novo ditado."
         default: return error.localizedDescription
@@ -141,7 +150,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         if key == 2 { if pressed { cancel() }; return }
         if !pressed { down = false; if let session { indicator.stop(); runtime?.release(id: session, at: time) }; return }
         guard !down else { return }; down = true
-        guard ready, session == nil, let runtime else { return }
+        guard ready, session == nil, !recovering, let runtime else { return }
         do {
             let pin = try FocusTarget(preview: prefs.previewEnabled, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
             guard let id = runtime.press(target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) else { pin.cancel(); keys?.disarmEscape(); return }
@@ -155,7 +164,10 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     private func finish() { target = nil; session = nil; focusTimer?.invalidate(); focusTimer = nil; keys?.disarmEscape(); indicator.stop() }
     private func receive(_ id: UUID, _ event: DictationEvent) {
-        if case let .failure(error) = event, session == id || failureID == id { report(error); failureID = nil; return }
+        if case let .failure(error) = event, session == id || failureID == id {
+            if let recording = error as? PendingRecording { pendingRecordings.append(recording) }
+            report(error); failureID = nil; return
+        }
         guard session == id, let target else { return }
         switch event {
         case .failure: break
@@ -177,21 +189,71 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
                     case let .insertFinal(words): try target.insert(words); DeliveryTrace.point("final-field-ack", timing)
                     case let .clipboard(words, note): try target.validate(); try Self.copyText(words); DeliveryTrace.point("final-clipboard-ack", timing); notice = note
                     case let .record(completion):
-                        if let store { writes.enqueue { [self] in do { try await store.record(completion); history = try await store.history() } catch { report(error) } } }
+                        saveCompletion(completion)
                     case .ended: failureID = id; finish(); if let notice { indicator.message(notice) }
                     }
                 }
-            } catch { target.cancel(); cancel(); report(error) }
+            } catch {
+                target.cancel(); cancel(); report(error)
+                // A rejected final insert must not be retried in the editor, but
+                // the completed transcript is still useful independently of delivery.
+                for case .record(let completion) in effects { saveCompletion(completion, deliveryFailed: true) }
+            }
+        }
+    }
+    private func saveCompletion(_ completion: CompletedDictation, deliveryFailed: Bool = false) {
+        guard let store else { return }
+        writes.enqueue { [self] in
+            do {
+                try await store.record(completion); history = try await store.history()
+                if deliveryFailed {
+                    message = "A entrega não foi confirmada. O texto completo está no Histórico."
+                    indicator.message(message, seconds: 4)
+                }
+            } catch { report(error) }
         }
     }
     private static func copyText(_ text: String) throws {
         let board = NSPasteboard.general; board.clearContents(); guard board.setString(text, forType: .string) else { throw AppIssue.delivery }
     }
     func copy(_ text: String) { do { try Self.copyText(text); indicator.message("Texto copiado", seconds: 1.5) } catch { report(error) } }
+    @objc private func recoverRecording() {
+        guard !recovering, session == nil, let recording = pendingRecordings.first, let store else { return }
+        recovering = true
+        writes.enqueue { [self] in
+            defer { recovering = false }
+            do {
+                let completion = try await recording.transcribe()
+                try await store.record(completion); history = try await store.history()
+                pendingRecordings.removeFirst(); indicator.message("Ditado recuperado no Histórico")
+            } catch {
+                message = "A recuperação falhou. O áudio continua na memória para outra tentativa."
+                indicator.message(message, seconds: 4)
+            }
+        }
+    }
+    @objc private func exportRecording() {
+        guard !recovering, session == nil, let recording = pendingRecordings.first else { return }
+        recovering = true
+        let panel = NSSavePanel(); panel.allowedContentTypes = [.wav]; panel.nameFieldStringValue = "Ditado.wav"
+        guard panel.runModal() == .OK, let url = panel.url else { recovering = false; return }
+        writes.enqueue { [self] in
+            defer { recovering = false }
+            do {
+                try await recording.exportWAV(to: url); pendingRecordings.removeFirst()
+                indicator.message("Áudio salvo")
+            } catch { report(error) }
+        }
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems(); menu.addItem(withTitle: "Flying Parrot", action: nil, keyEquivalent: "")
         menu.addItem(withTitle: ready && assigned != nil ? "Pronto para ditar offline" : "Configurar ditado…", action: ready && assigned != nil ? nil : #selector(openSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Segure \(shortcutLabel) para falar", action: nil, keyEquivalent: ""); menu.addItem(.separator())
+        if !pendingRecordings.isEmpty {
+            menu.addItem(withTitle: recovering ? "Recuperando ditado…" : "Recuperar ditado no Histórico (\(pendingRecordings.count))",
+                         action: !recovering && session == nil ? #selector(recoverRecording) : nil, keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Salvar áudio pendente como WAV…", action: !recovering && session == nil ? #selector(exportRecording) : nil, keyEquivalent: "").target = self
+        }
         for (title, action, key) in [("Histórico", #selector(openHistory), ""), ("Configurações…", #selector(openPreferences), ","), (prefs.hideDockIcon ? "Mostrar ícone do Dock" : "Ocultar ícone do Dock", #selector(toggleDock), "")] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }; menu.addItem(.separator()); menu.addItem(withTitle: "Encerrar Flying Parrot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

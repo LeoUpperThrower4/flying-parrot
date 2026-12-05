@@ -23,8 +23,7 @@ public enum DictationEvent {
     case failure(Error)
 }
 
-/// Serializes press/up/Esc, the core reducer and effect dispatch. A slow decoder
-/// fails explicitly on backlog; it never spills audio to disk or skips a window.
+/// Serializes press/up/Esc, the core reducer and effect dispatch.
 @MainActor public final class LiveDictation {
     private let decoder: WindowDecoder
     private let capture: (@escaping @MainActor (CaptureEvent) -> Void) -> CaptureStream
@@ -35,8 +34,8 @@ public enum DictationEvent {
     private var down = 0.0
     private var up: Double?
     private var pcm = [Float]()
-    private var base: Int64 = 0
-    private var through: Int64 { base + Int64(pcm.count) }
+    private var rawOnly = false, sealed = false
+    private var through: Int64 { Int64(pcm.count) }
     private var windowEnds = [Int64: Double]()
     private struct PacketClock { let start: Double; let samples: Range<Int64> }
     private var packetClock = [PacketClock]()
@@ -66,13 +65,13 @@ public enum DictationEvent {
         if let end = lastSampleTime, time < end {
             let span = packetClock.last { $0.start < time }
             let kept = span.map { min(Int64($0.samples.count), Int64(((time - $0.start) * 16_000).rounded(.down))) } ?? 0
-            let cut = (span?.samples.lowerBound ?? base) + kept
+            let cut = (span?.samples.lowerBound ?? 0) + kept
+            pcm.removeLast(Int(through - cut))
             do {
-                guard cut >= base, cut <= through else { throw MicrophoneError.invalidPCM }
                 try session.trimCaptured(id: id, through: cut)
             } catch { fail(error, id: id); return }
             inference?.cancel(); inference = nil
-            pcm.removeLast(Int(through - cut)); windowEnds = windowEnds.filter { $0.key <= cut }
+            windowEnds = windowEnds.filter { $0.key <= cut }
             lastSampleTime = span.map { $0.start + Double(kept) / 16_000 }
         }
         up = time
@@ -91,7 +90,7 @@ public enum DictationEvent {
 
     private func reset(_ id: UUID) {
         inference?.cancel(); inference = nil; stream?.stop(); stream = nil
-        pcm = []; packetClock = []; base = 0; windowEnds = [:]; lastSampleTime = nil; up = nil
+        pcm = []; packetClock = []; rawOnly = false; sealed = false; windowEnds = [:]; lastSampleTime = nil; up = nil
         Task { [decoder] in await decoder.discard(sessionID: id) }
     }
 
@@ -103,7 +102,8 @@ public enum DictationEvent {
 
     private func fail(_ error: Error, id: UUID) {
         guard session.sessionID == id else { return }
-        cancel(id: id); event(id, .failure(error))
+        let failure: Error = pcm.isEmpty ? error : PendingRecording(id: id, pcm: pcm, decoder: decoder)
+        cancel(id: id); event(id, .failure(failure))
     }
 
     private func receive(_ input: CaptureEvent, id: UUID) {
@@ -113,14 +113,15 @@ public enum DictationEvent {
         case let .failure(error): fail(error, id: id)
         case .stopped:
             guard up != nil else { fail(MicrophoneError.interrupted, id: id); return }
+            guard !sealed else { return }; sealed = true
+            if rawOnly { schedule(); return }
             let effects = session.release(id: id, through: through)
             if session.sessionID == nil {
                 let mark = timing(audio: lastSampleTime, final: true)
                 reset(id); event(id, .delivery(effects, mark))
             } else { schedule() }
         case let .audio(raw):
-            guard session.isCapturing, let packet = raw.clipped(from: down, through: up) else { return }
-            guard pcm.count + packet.pcm.count <= 60 * 16_000 else { fail(RecognitionError.audioBacklog, id: id); return }
+            guard session.isCapturing, !sealed, let packet = raw.clipped(from: down, through: up) else { return }
             let previous = through
             pcm += packet.pcm
             packetClock.append(.init(start: packet.start, samples: previous..<through))
@@ -132,19 +133,36 @@ public enum DictationEvent {
             }
             lastSampleTime = packet.end
             session.captured(id: id, through: through)
+            if !rawOnly, let pending = session.nextWindow, through - pending.decoderSamples.lowerBound > 60 * 16_000 {
+                // Too far behind for a useful preview. Keep capturing for one final pass.
+                inference?.cancel(); inference = nil; rawOnly = true
+            }
             schedule()
             if up == nil { event(id, .level(packet.rms)) }
         }
     }
 
     private func schedule() {
-        guard inference == nil, let window = session.nextWindow else { return }
-        let id = window.sessionID, range = window.decoderSamples
-        if range.lowerBound > base {
-            pcm.removeFirst(Int(range.lowerBound - base)); base = range.lowerBound
-            packetClock.removeAll { $0.samples.upperBound <= base }
+        guard inference == nil, let id = session.sessionID else { return }
+        if rawOnly {
+            guard sealed else { return }
+            let first = Int(session.rawStart)
+            let samples = first == 0 ? pcm : Array(pcm[first...])
+            inference = Task { [weak self, decoder] in
+                let start = DictationClock.now
+                do {
+                    let text = try await decoder.rawText(sessionID: id, pcm: samples)
+                    guard !Task.isCancelled, let self, self.session.sessionID == id else { return }
+                    let effects = self.session.finishRaw(id: id, text: text)
+                    let mark = self.timing(audio: self.lastSampleTime, started: start, finished: DictationClock.now, final: true)
+                    self.reset(id); self.event(id, .delivery(effects, mark))
+                } catch { if !Task.isCancelled { self?.fail(error, id: id) } }
+            }
+            return
         }
-        let samples = Array(pcm.prefix(Int(range.upperBound - base)))
+        guard let window = session.nextWindow else { return }
+        let range = window.decoderSamples
+        let samples = Array(pcm[Int(range.lowerBound)..<Int(range.upperBound)])
         let audioTime = windowEnds.removeValue(forKey: range.upperBound) ?? lastSampleTime
         inference = Task { [weak self, decoder] in
             let start = DictationClock.now
@@ -159,7 +177,10 @@ public enum DictationEvent {
                 if final { self.reset(id) }
                 self.event(id, .delivery(effects, mark))
                 self.schedule()
-            } catch { if !Task.isCancelled { self?.fail(error, id: id) } }
+            } catch {
+                guard !Task.isCancelled, let self, self.session.sessionID == id else { return }
+                self.inference = nil; self.rawOnly = true; self.schedule()
+            }
         }
     }
 

@@ -23,6 +23,7 @@ public enum DictationTarget: Sendable { case markedField, plainField, noField }
 public struct CompletedDictation: Equatable, Sendable {
     public let sessionID: UUID
     public let text: String
+    public init(sessionID: UUID, text: String) { self.sessionID = sessionID; self.text = text }
 }
 
 /// Text fragments for a marked field include their own joining whitespace. Replace
@@ -195,6 +196,22 @@ public struct DictationSession: Sendable {
             result += word.text
         }
         return result
+    }
+
+    /// A marked client may already own a committed prefix. Only that prefix is
+    /// irreversible; every other target can use a fresh transcript from frame zero.
+    public var rawStart: Int64 {
+        guard let s = state, s.inline, !s.confirmed.isEmpty else { return 0 }
+        return s.frontier
+    }
+
+    public mutating func finishRaw(id: UUID, text: String) -> [SessionEffect] {
+        guard var s = state, s.id == id else { return [] }
+        if !s.inline { s.confirmed = "" }
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let join = !s.confirmed.isEmpty && raw.first.map { !",.;:!?…)]}".contains($0) } == true
+        s.tail = (join ? " " : "") + raw
+        return finish(s)
     }
 
     private mutating func finish(_ s: State, undelivered: String = "") -> [SessionEffect] {

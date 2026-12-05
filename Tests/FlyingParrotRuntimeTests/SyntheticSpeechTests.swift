@@ -60,6 +60,14 @@ final class SyntheticSpeechTests: XCTestCase {
         let final = try await recognize(pcm, using: model)
         XCTAssertFalse(final.isEmpty, "smoke only")
     }
+    @MainActor func testRawDecoderReturnsContinuousSpeechWithoutWordAlignment() async throws {
+        let decoder = try WhisperDecoder(model: pinnedModel()), id = UUID()
+        let pcm = try await render("Estou falando para testar se o ditado consegue escrever esta frase inteira sem parar no meio.", language: "pt-BR")
+        let raw = try await decoder.rawText(sessionID: id, pcm: pcm)
+        XCTAssertTrue(words(raw).contains("ditado"), raw)
+        XCTAssertTrue(words(raw).contains("meio"), raw)
+        await decoder.discard(sessionID: id)
+    }
     @MainActor func testPinnedModelPreservesPortugueseEnglishAndMixedReference() async throws {
         let model = try pinnedModel()
         let pt = try await render(portuguese, language: "pt-BR"), en = try await render(english, language: "en-US")
