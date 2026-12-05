@@ -2,6 +2,7 @@ import Foundation
 
 /// Absolute positions in this press's mono, 16 kHz sample clock. One decoded word,
 /// with its adjacent punctuation; timestamps belong to the source, not callback time.
+/// An empty range is a point estimate at the decoder's timestamp resolution.
 public struct TimedWord: Equatable, Sendable {
     public let text: String
     public let samples: Range<Int64>
@@ -127,7 +128,7 @@ public struct DictationSession: Sendable {
         var previousEnd = window.decoderSamples.lowerBound
         for word in words {
             guard !word.text.isEmpty, !word.text.contains(where: \.isWhitespace),
-                  !word.samples.isEmpty, word.samples.lowerBound >= previousEnd,
+                  word.samples.lowerBound >= previousEnd, word.samples.lowerBound < window.newSamples.upperBound,
                   word.samples.upperBound <= window.newSamples.upperBound else { throw DictationError.invalidWordAlignment }
             previousEnd = word.samples.upperBound
         }
@@ -139,11 +140,16 @@ public struct DictationSession: Sendable {
         var cutoff = s.frontier
         if s.sequence >= 4 && !s.replayTail {
             cutoff = (s.sequence - 2) * Self.windowFrames
-            if let crossing = mutable.first(where: { $0.samples.lowerBound < cutoff && $0.samples.upperBound > cutoff }) {
-                cutoff = crossing.samples.lowerBound
+            // Points at the cutoff belong to the mutable side. A vocabulary
+            // rewrite ending there can include such a point. Conservatively defer
+            // the touching unit too, so we never replay half a committed rewrite.
+            let points = Set(words.lazy.filter { $0.samples.isEmpty }.map { $0.samples.lowerBound })
+            for word in mutable.reversed() where word.samples.lowerBound < cutoff &&
+                (word.samples.upperBound > cutoff || (word.samples.upperBound == cutoff && points.contains(cutoff))) {
+                cutoff = max(s.frontier, word.samples.lowerBound)
             }
         }
-        let stable = mutable.prefix { $0.samples.upperBound <= cutoff }
+        let stable = mutable.prefix { $0.samples.lowerBound < cutoff && $0.samples.upperBound <= cutoff }
         let delta = Self.fragment(stable, after: s.confirmed)
         s.boundaryWords = words.filter { abs($0.samples.lowerBound - cutoff) <= Self.edgeRadius || $0.samples.contains(cutoff) }
         s.frontier = cutoff; s.confirmed += delta
@@ -172,7 +178,7 @@ public struct DictationSession: Sendable {
             let distance = abs(words[i].samples.lowerBound - old.samples.lowerBound)
             guard distance <= edgeRadius,
                   !previous.contains(where: { $0 != old && $0.text.caseInsensitiveCompare(old.text) == .orderedSame && abs($0.samples.lowerBound - words[i].samples.lowerBound) <= distance }) else { continue }
-            if old.samples.upperBound <= frontier { lower = max(lower, i + 1) }
+            if old.samples.lowerBound < frontier && old.samples.upperBound <= frontier { lower = max(lower, i + 1) }
             else { upper = min(upper, i) }
         }
         guard lower <= upper else { throw DictationError.ambiguousCommitBoundary }

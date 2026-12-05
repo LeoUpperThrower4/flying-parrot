@@ -75,6 +75,15 @@ final class SyntheticSpeechTests: XCTestCase {
         let final = try await recognize(first + last, using: model)
         XCTAssertEqual(words(final), words(en + " " + pt))
     }
+    @MainActor func testPinnedModelKeepsContinuousPortugueseAcrossPartialUpdates() async throws {
+        let model = try pinnedModel()
+        let pcm = try await render("Estou falando para testar se o ditado consegue escrever esta frase inteira sem parar no meio.", language: "pt-BR")
+        XCTAssertGreaterThan(pcm.count, Int(DictationSession.windowFrames))
+        // A brief pause after key-down changes the alignment of short words like “o”.
+        let final = try await recognize(Array(repeating: 0, count: 4_000) + pcm, using: model)
+        XCTAssertTrue(words(final).contains("ditado"))
+        XCTAssertTrue(words(final).contains("meio"))
+    }
     // Stress control: remove at most 160 ms of trailing quiet, not spoken samples.
     // Keep this oracle strict even if the current weights fail on continuous switching.
     @MainActor func testPinnedModelPreservesMixedReferenceWithShortPause() async throws {

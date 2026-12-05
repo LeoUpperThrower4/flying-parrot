@@ -133,6 +133,20 @@ final class DictationSessionTests: XCTestCase {
         }
     }
 
+    func testPointTimestampsSurvivePreviewVocabularyAndCommitBoundary() throws {
+        var s = DictationSession()
+        let id = try XCTUnwrap(s.press(target: .markedField, previewEnabled: true))
+        s.captured(id: id, through: step * 5)
+        let input = [w("o", 0, 0), w("use", 2 * step - 200), w("state", 2 * step, 0), w("aqui", 2 * step)]
+        for tail in ["o", "o use", "o useState aqui"] {
+            XCTAssertEqual(try accept(&s, input), [.compose(newlyCommitted: "", marked: tail)])
+        }
+        XCTAssertEqual(try accept(&s, input), [.compose(newlyCommitted: "o", marked: " useState aqui")])
+        XCTAssertEqual(try accept(&s, input), [.compose(newlyCommitted: " useState aqui", marked: "")])
+        guard case let .record(entry) = s.release(id: id, through: step * 5)[1] else { return XCTFail() }
+        XCTAssertEqual(entry.text, "o useState aqui")
+    }
+
     func testMalformedAlignmentDoesNotAdvanceOrCreateFakeTextOnSilence() throws {
         var s = DictationSession()
         let id = try XCTUnwrap(s.press(target: .noField, previewEnabled: false))

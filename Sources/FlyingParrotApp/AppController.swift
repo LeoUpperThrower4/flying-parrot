@@ -88,6 +88,10 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         case MicrophoneError.noInput, MicrophoneError.unavailable: return "Não há uma entrada de áudio disponível. Conecte um microfone e tente novamente."
         case MicrophoneError.interrupted: return "A captura foi interrompida. Verifique o microfone e inicie outro ditado."
         case MicrophoneError.permission: return "Permita o microfone nos Ajustes do Sistema."
+        case MicrophoneError.invalidPCM: return "O microfone enviou áudio em um formato ou tempo inesperado. Tente outra entrada nas configurações."
+        case RecognitionError.audioBacklog: return "O reconhecimento não acompanhou a captura. Tente ditar um trecho mais curto."
+        case RecognitionError.invalidAlignment, DictationError.invalidWordAlignment: return "O reconhecimento não conseguiu alinhar as palavras ao áudio. Tente repetir o trecho."
+        case DictationError.ambiguousCommitBoundary: return "Não foi possível juntar a prévia ao texto já confirmado. Confira o campo antes de continuar."
         case is RecognitionError: return "O reconhecimento local não conseguiu concluir. Tente um novo ditado."
         default: return error.localizedDescription
         }

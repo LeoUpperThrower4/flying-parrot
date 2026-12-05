@@ -73,7 +73,7 @@ public actor WhisperDecoder: WindowDecoder {
                     result += try transcribe(part, at: start + Int64(span.lowerBound), state: state, abort: flag)
                 }
             } catch RecognitionError.invalidAlignment where spans.count > 1 {
-                // A short phrase can produce zero-duration tokens. Discard the
+                // A short phrase can produce out-of-range timestamps. Discard the
                 // whole partial result; retry the original window, never invent timestamps.
                 try Task.checkCancellation()
                 return try transcribe(pcm, at: start, state: state, abort: flag)
@@ -130,7 +130,10 @@ public actor WhisperDecoder: WindowDecoder {
             if text.isEmpty { continue } // timestamp-only segment
             let begin = start + 160 * whisper_full_get_segment_t0_from_state(state, i)
             let end = start + min(Int64(pcm.count), 160 * whisper_full_get_segment_t1_from_state(state, i))
-            guard begin >= (result.last?.samples.upperBound ?? start), begin < end,
+            // Whisper reports 10 ms ticks: a short word can legitimately have
+            // t0 == t1. Keep the point rather than discarding the whole window.
+            guard begin >= (result.last?.samples.upperBound ?? start), begin <= end,
+                  begin < start + Int64(pcm.count),
                   !text.contains(where: \.isWhitespace) else { throw RecognitionError.invalidAlignment }
             result.append(TimedWord(text, samples: begin..<end))
         }
