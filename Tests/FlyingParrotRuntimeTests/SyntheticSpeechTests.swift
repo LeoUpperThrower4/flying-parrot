@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import XCTest
 import FlyingParrotCore
@@ -76,6 +77,38 @@ final class SyntheticSpeechTests: XCTestCase {
         await decoder.discard(sessionID: id)
     }
 
+    // Use the production two engines and delivery pipeline. Only microphone input is synthesized.
+    @MainActor func testLocalSpeechThroughReviewerToEditor() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["FP_REVIEW_MODELS"], let helper = env["FP_GEMMA_HELPER"] else {
+            throw XCTSkip("Set FP_REVIEW_MODELS to an isolated directory and FP_GEMMA_HELPER to opt in to model setup")
+        }
+        let dir = URL(fileURLWithPath: path)
+        let models = try await LocalModels.prepare(directory: dir, helper: URL(fileURLWithPath: helper)) { kind, progress in
+            if case .downloading(let n, _) = progress, n != 0 { return }
+            print("ReviewSetup: \(kind) \(progress)")
+        }
+        let logged = ObservedReviewer(real: models.reviewer)
+        let editor = NSTextView(), done = expectation(description: "first dictation")
+        var input: TestCapture!
+        let run = LiveDictation(decoder: models.decoder, reviewer: logged, capture: { input = TestCapture($0); return input }) { _, event in
+            if case let .delivery(batch, _) = event, batch.contains(.ended) {
+                guard case let .insertFinal(text) = batch.first else { return XCTFail() }
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                done.fulfill()
+            }
+            if case .failure(let error) = event { XCTFail("\(error)") }
+        }
+        let pcm = try await render("Ahn, eu acho que a gente podia testar isso amanhã.", language: "pt-BR")
+        let id = try XCTUnwrap(run.press(target: .plainField, previewEnabled: true, vocabulary: Vocabulary(), microphoneID: nil, at: 0))
+        input.send(.audio(.init(start: 0, pcm: pcm)))
+        run.release(id: id, at: Double(pcm.count) / 16_000); input.send(.stopped)
+        await fulfillment(of: [done], timeout: 150)
+        let response = await logged.answer
+        XCTAssertEqual(editor.string, response)
+        XCTAssertTrue(editor.string.lowercased().contains("amanhã"), editor.string)
+    }
+
     @MainActor func testRawDecoderReturnsContinuousSpeechWithoutWordAlignment() async throws {
         let decoder = try WhisperDecoder(model: pinnedModel()), id = UUID()
         let pcm = try await render("Estou falando para testar se o ditado consegue escrever esta frase inteira sem parar no meio.", language: "pt-BR")
@@ -142,5 +175,17 @@ final class SyntheticSpeechTests: XCTestCase {
         print("SyntheticSpeech: final=\(final)")
         await decoder.discard(sessionID: id)
         return final
+    }
+}
+
+private actor ObservedReviewer: TextReviewer {
+    let real: GemmaReviewer
+    var answer: String?
+    init(real: GemmaReviewer) { self.real = real }
+    func review(_ transcript: String, context: String?) async throws -> String {
+        let result = try await real.review(transcript, context: context)
+        print("ReviewPipeline: \(transcript.debugDescription) => \(result.debugDescription)")
+        answer = result
+        return result
     }
 }

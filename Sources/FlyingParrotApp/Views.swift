@@ -18,7 +18,7 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             switch model.setup {
             case .ready:
-                Heading(title: model.ready ? "Tudo pronto para ditar" : "Ative o ditado", caption: "Modelo instalado. Sua voz fica neste Mac, mesmo sem internet.")
+                Heading(title: model.ready ? "Tudo pronto para ditar" : "Ative o ditado", caption: "Whisper e Gemma 4 instalados. Transcrição e revisão funcionam sem internet.")
                 VStack(spacing: 0) {
                     ActionRow(title: "Microfone", note: "Captura a fala enquanto você segura o atalho.") { if model.microphoneAllowed { allowed } else { Button("Permitir", action: model.allowMic) } }; Divider()
                     ActionRow(title: "Acessibilidade", note: "Insere o ditado no campo em que está o cursor.") { if model.axAllowed { allowed } else { Button("Abrir Ajustes") { model.openSystem("com.apple.preference.security?Privacy_Accessibility") } } }
@@ -29,18 +29,18 @@ struct SetupView: View {
                 Divider(); VStack(alignment: .leading, spacing: 5) { Text("Como ditar").fontWeight(.semibold); Text("Segure \(model.shortcutLabel), fale e solte para finalizar.") }
                 HStack { Text("Esc cancela a parte provisória.").font(.callout).foregroundStyle(.secondary); Spacer(); Button("Configurar ditado…", action: model.openPreferences) }
             case let .failed(reason):
-                Heading(title: "Preparo interrompido", caption: "O modelo é necessário para reconhecer a fala localmente. Confira a conexão e o espaço disponível neste Mac.")
+                Heading(title: "Preparo interrompido", caption: "O Whisper reconhece a fala e o Gemma 4 revisa o ditado neste Mac. Confira a conexão e o espaço disponível neste Mac.")
                 Divider(); Text(reason).foregroundStyle(.secondary).textSelection(.enabled); Button("Tentar novamente", action: model.retrySetup).buttonStyle(.borderedProminent)
             default:
-                Heading(title: "Ditado local no Mac", caption: "Um único download prepara o reconhecimento offline. Sua voz não sai do computador.")
+                Heading(title: "Ditado local no Mac", caption: "Vamos baixar o Whisper para transcrever e o Gemma 4 para revisar (3 GB no total). Sua voz e seu texto ficam neste Mac.")
                 Divider(); VStack(alignment: .leading, spacing: 10) {
                     switch model.setup {
-                    case let .progress(n,total): HStack { Text("Baixando modelo").fontWeight(.medium); Spacer(); Text("\(Int(Double(n) * 100 / Double(max(1,total))))%").monospacedDigit() }; ProgressView(value: Double(n), total: Double(total))
+                    case let .progress(n,total): HStack { Text("Baixando \(model.preparingModel)").fontWeight(.medium); Spacer(); Text("\(Int(Double(n) * 100 / Double(max(1,total))))%").monospacedDigit() }; ProgressView(value: Double(n), total: Double(total))
                     case .verifying: busy("Verificando a integridade do modelo…")
-                    case .loading: busy("Preparando o reconhecimento local…")
+                    case .loading: busy("Preparando \(model.preparingModel)…")
                     default: busy("Conferindo o modelo neste Mac…")
                     }
-                }; Text("Assim que o modelo estiver pronto, permita o acesso ao microfone e ao campo de texto.").foregroundStyle(.secondary)
+                }; Text("Assim que os modelos estiverem prontos, permita o acesso ao microfone e ao campo de texto.").foregroundStyle(.secondary)
             }
             if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).font(.callout).lineLimit(3) }
         }.padding(28).frame(width: 474, alignment: .leading).fixedSize(horizontal: false, vertical: true).tint(actionGreen)
@@ -97,7 +97,7 @@ struct PreferencesView: View {
             }
         }
         VStack(alignment: .leading, spacing: 9) { Text("Compatibilidade").fontWeight(.semibold); Text(model.sourceHint).foregroundStyle(.secondary); Button("Instalar e selecionar fonte", action: model.installSource) }
-        Divider(); HStack { VStack(alignment: .leading, spacing: 4) { Text(model.setup == .ready ? "Modelo instalado · Disponível offline" : "Preparar o ditado local").fontWeight(.medium); Text("Só o texto final fica salvo.").foregroundStyle(.secondary) }; Spacer(); Button("Ver estado…", action: model.openSetup) }
+        Divider(); HStack { VStack(alignment: .leading, spacing: 4) { Text(model.setup == .ready ? "Whisper e Gemma 4 · Disponíveis offline" : "Preparar o ditado local").fontWeight(.medium); Text("Só o texto final fica salvo.").foregroundStyle(.secondary) }; Spacer(); Button("Ver estado…", action: model.openSetup) }
     }
     @ViewBuilder private var words: some View {
         Heading(title: "Vocabulário", caption: "Cadastre a pronúncia e a grafia dos termos que você usa.")

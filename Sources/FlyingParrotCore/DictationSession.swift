@@ -144,11 +144,19 @@ public struct DictationSession: Sendable {
         let split = try Self.mutableIndex(in: words, previous: s.boundaryWords, frontier: s.frontier)
         let mutable = s.vocabulary.apply(to: Array(words.dropFirst(split)))
         s.decoded = window.newSamples.upperBound; s.sequence = window.sequence
-        // On update four, freeze the first two audio buckets. Defer a rewrite
-        // spanning the boundary as one unit so its source is never emitted twice.
         var cutoff = s.frontier
-        // Live text is visible on update one; retain two windows of context for revision.
-        if s.sequence >= (s.target == .liveField ? 3 : 4) && !s.replayTail {
+        if s.inline && s.target == .liveField {
+            // Neither silence nor a trailing stop commits anything. A subsequent
+            // word in the hypothesis is the evidence that a new sentence started.
+            for (word, next) in zip(mutable, mutable.dropFirst()) {
+                let end = word.text.trimmingCharacters(in: CharacterSet(charactersIn: "”’\")]}"))
+                if end.last.map({ ".!?".contains($0) }) == true,
+                   next.samples.lowerBound > word.samples.lowerBound {
+                    cutoff = next.samples.lowerBound
+                }
+            }
+        } else if s.sequence >= 4 && !s.replayTail {
+            // Acoustic checkpoints for floating recognition and legacy marked clients.
             cutoff = (s.sequence - 2) * Self.windowFrames
             // Points at the cutoff belong to the mutable side. A vocabulary
             // rewrite ending there can include such a point. Conservatively defer

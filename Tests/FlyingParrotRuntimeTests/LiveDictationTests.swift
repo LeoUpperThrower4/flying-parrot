@@ -3,7 +3,7 @@ import AVFoundation
 import FlyingParrotCore
 @testable import FlyingParrotRuntime
 
-private final class TestCapture: CaptureStream {
+final class TestCapture: CaptureStream {
     let send: @MainActor (CaptureEvent) -> Void
     var preferred: String?
     var stopped = false

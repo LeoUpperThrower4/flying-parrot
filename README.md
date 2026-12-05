@@ -2,7 +2,7 @@
 
 # Flying Parrot
 
-Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espaço** em um campo de texto, fale e solte: o [Whisper](https://github.com/openai/whisper) transcreve a frase no próprio Mac usando o motor [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Depois de baixar o modelo uma vez, você pode ditar sem internet, conta ou chave de API.
+Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espaço** em um campo de texto, fale e solte: o [Whisper](https://github.com/openai/whisper) transcreve a frase no próprio Mac usando o motor [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Nesta versão em desenvolvimento, o **Gemma 4** revisa a transcrição no Mac antes da entrega. Depois do primeiro preparo, os dois modelos funcionam sem internet, conta ou chave de API.
 
 [Instalação](#instalação) · [Primeiro ditado](#primeiro-ditado) · [Desenvolvimento](#desenvolvimento) · [Como contribuir](#como-contribuir)
 
@@ -23,7 +23,7 @@ A v0.1 tem assinatura *ad hoc*, sem notarização. Se o único aviso for de dese
 
 ## Primeiro ditado
 
-1. Abra o Flying Parrot e aguarde o download do modelo **Whisper small Q5_1** (190 MB). Autorize **Microfone** para captar a voz e **Acessibilidade** para inserir o texto no editor.
+1. Abra o Flying Parrot e aguarde o preparo do **Whisper small Q5_1** (190 MB) e do **Gemma 4 E2B IT Q4_0** (2,84 GB). Reserve cerca de 6 GB livres para a instalação. Não há opção a ativar para revisar. Autorize **Microfone** para captar a voz e **Acessibilidade** para inserir o texto no editor.
 2. Em **Configurações → Ditado**, ative **Mostrar enquanto falo** e escolha **No cursor** para ver texto normal na própria caixa em campos compatíveis. Não precisa instalar uma fonte de entrada. A opção **Flutuante** mantém as palavras junto à onda até você soltar.
 3. Abra uma nota no Notas, clique no corpo da nota e segure **Control + Option + Espaço**. Diga “Lembrar de levar o carregador” e solte. A transcrição aparece onde estava o cursor. Se não houver campo gravável, o texto final vai para a área de transferência. Para cancelar o trecho em andamento, pressione **Esc**; o texto já confirmado permanece.
 
@@ -47,6 +47,7 @@ Na primeira compilação, o aplicativo fica em `dist/arm64/Flying Parrot.app`. S
 - [Interface e recuperação de ditados](APP.md)
 - [Ciclo de uma sessão de ditado](docs/SESSAO.md)
 - [Motor de reconhecimento e modelo](RUNTIME.md)
+- [Evidências da revisão local e ensaio M1 pendente](docs/ACEITE-REVISAO-LOCAL.md)
 - [Testes e limites conhecidos](ACEITE.md)
 - [Como preparar a release v0.1](docs/RELEASE.md)
 

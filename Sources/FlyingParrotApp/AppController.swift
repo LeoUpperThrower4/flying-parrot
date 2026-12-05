@@ -14,6 +14,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     @Published private(set) var personal = [VocabularyEntry]()
     @Published private(set) var history = [HistoryEntry]()
     @Published var page: SectionPage = .dictation
+    @Published var preparingModel = "Whisper"
     @Published var setup: SetupState = .checking
     @Published var message = ""
     @Published var microphones = [Microphone]()
@@ -30,7 +31,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     private var terminating = false
     private var pendingRecordings = [PendingRecording]()
     private var recovering = false
-    private let indicator = Indicator(), models = ModelStore()
+    private let indicator = Indicator()
     private var store: TextStore?, runtime: LiveDictation?, installTask: Task<Void, Never>?, helperHash: Data?
     private var keys: GlobalHotkey?, assigned: Hotkey?, recorder: Any?, status: NSStatusItem?, settings: NSWindow?, onboarding: NSWindow?
     private var session: UUID?, failureID: UUID?, target: FocusTarget?, focusTimer: Timer?, permissionTimer: Timer?
@@ -116,12 +117,12 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         installTask = Task { [self] in
             defer { diagnostics.end(attempt); installTask = nil }
             do {
-                let url = try await models.ensureReady { [weak self] progress in DispatchQueue.main.async {
+                let models = try await LocalModels.prepare { [weak self] kind, progress in DispatchQueue.main.async {
                     guard let self, self.installTask != nil, self.setup != .ready else { return }
+                    self.preparingModel = kind == .whisper ? "Whisper" : "Gemma 4"
                     switch progress { case .checking: self.setup = .checking; case let .downloading(n, total): self.setup = .progress(n,total); if self.onboarding == nil { self.openSetup() }; case .verifying: self.setup = .verifying; case .ready: self.setup = .loading }
                 } }
-                let decoder = try await Task.detached(priority: .userInitiated) { try WhisperDecoder(model: url) }.value
-                runtime = LiveDictation(decoder: decoder) { [weak self] id, event in self?.receive(id, event) }; setup = .ready; diagnostics.mark(attempt, .model, .succeeded); refreshPermissions()
+                runtime = LiveDictation(decoder: models.decoder, reviewer: models.reviewer) { [weak self] id, event in self?.receive(id, event) }; setup = .ready; diagnostics.mark(attempt, .model, .succeeded); refreshPermissions()
             } catch { diagnostics.mark(attempt, .model, .failed, reason: DiagnosticReason(error)); setup = .failed(failureText(error)); openSetup() }
         }
     }
@@ -159,10 +160,10 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         let front = NSWorkspace.shared.frontmostApplication
         let id = UUID(); diagnostics.mark(id, .target, .started, editor: front?.bundleIdentifier.flatMap(EditorIdentifier.init(rawValue:)))
         do {
-            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled && !floatingChosen, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
+            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled && !floatingChosen, helperHash: helperHash); let context = try pin.reviewContext(); try keys?.armEscape()
             diagnostics.mark(id, .target, .succeeded)
             session = id; target = pin; failureID = nil
-            guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) != nil else { pin.cancel(); finish(); return }
+            guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, context: context, at: time) != nil else { pin.cancel(); finish(); return }
             guard session == id else { return }; indicator.start()
             focusTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFocus() } }
         } catch { diagnostics.mark(id, .target, .failed, reason: DiagnosticReason(error)); diagnostics.end(id); report(error) }
@@ -189,7 +190,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
                 for effect in effects {
                     switch effect {
                     case let .updateField(delta, tail):
-                        try target.updateField(delta, tail); DeliveryTrace.point("live-field-ack", timing)
+                        try target.updateField(delta, tail); DeliveryTrace.point(timing.reviewedPreview ? "reviewed-field-ack" : "live-field-ack", timing)
                     case let .finishField(tail):
                         try diagnostics.inserting(id) { try target.updateField(tail, "") }; DeliveryTrace.point("final-field-ack", timing)
                     case .cancelField:

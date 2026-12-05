@@ -9,6 +9,9 @@ struct ModelManifest: Sendable {
     static let smallQ5_1 = Self(url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin")!,
                            bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb")
 
+    static let gemmaE2B = Self(url: URL(string: "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf")!,
+                               bytes: 2_841_481_184, sha256: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52")
+
     func verifies(_ url: URL) throws -> Bool {
         guard try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == Int(bytes) else { return false }
         let file = try FileHandle(forReadingFrom: url)
@@ -96,10 +99,11 @@ public actor ModelStore {
     private let download: ModelDownload
     private var busy = false
 
-    public init(directory: URL? = nil) {
+    public enum Model: Sendable { case whisper, gemma }
+    public init(directory: URL? = nil, model: Model = .whisper) {
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("FlyingParrot/Models", isDirectory: true)
-        manifest = .smallQ5_1
+        manifest = model == .whisper ? .smallQ5_1 : .gemmaE2B
         download = { try await Self.fetch($0, to: $1, progress: $2) }
     }
 

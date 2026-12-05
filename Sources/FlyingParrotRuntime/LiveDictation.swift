@@ -10,6 +10,7 @@ public struct UpdateTiming: Sendable {
     public let inferenceFinished: Double?
     public let corrected: Double
     public let released: Double?
+    public internal(set) var reviewedPreview = false
 
     public func latencies(at publication: Double) -> (audioToVisibleMS: Double?, releaseToFinalMS: Double?) {
         (audioThrough.map { (publication - $0) * 1000 }, released.map { (publication - $0) * 1000 })
@@ -32,6 +33,8 @@ public enum DictationEvent {
 
 /// Serializes press/up/Esc, the core reducer and effect dispatch.
 @MainActor public final class LiveDictation {
+    private let reviewer: TextReviewer?
+    private var delivery: ReviewedDelivery?
     private let decoder: WindowDecoder
     private let capture: (@escaping @MainActor (CaptureEvent) -> Void) -> CaptureStream
     private let event: (UUID, DictationEvent) -> Void
@@ -48,18 +51,24 @@ public enum DictationEvent {
     private var packetClock = [PacketClock]()
     private var lastSampleTime: Double?
 
-    public convenience init(decoder: WhisperDecoder, event: @escaping (UUID, DictationEvent) -> Void) {
-        self.init(decoder: decoder, capture: { MicrophoneStream(receive: $0) }, event: event)
+    public convenience init(decoder: WhisperDecoder, reviewer: GemmaReviewer, event: @escaping (UUID, DictationEvent) -> Void) {
+        self.init(decoder: decoder, reviewer: reviewer, capture: { MicrophoneStream(receive: $0) }, event: event)
     }
 
-    init(decoder: WindowDecoder, capture: @escaping (@escaping @MainActor (CaptureEvent) -> Void) -> CaptureStream,
+    init(decoder: WindowDecoder, reviewer: TextReviewer? = nil, capture: @escaping (@escaping @MainActor (CaptureEvent) -> Void) -> CaptureStream,
          event: @escaping (UUID, DictationEvent) -> Void) {
-        self.decoder = decoder; self.capture = capture; self.event = event
+        self.reviewer = reviewer; self.decoder = decoder; self.capture = capture; self.event = event
     }
 
     @discardableResult public func press(id: UUID = UUID(), target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary,
-                                          microphoneID: String?, at time: Double = DictationClock.now) -> UUID? {
-        guard time.isFinite, let id = session.press(id: id, target: target, previewEnabled: previewEnabled, vocabulary: vocabulary) else { return nil }
+                                          microphoneID: String?, context: String? = nil, at time: Double = DictationClock.now) -> UUID? {
+        guard delivery == nil, time.isFinite, let id = session.press(id: id, target: target, previewEnabled: previewEnabled, vocabulary: vocabulary) else { return nil }
+        if let reviewer {
+            delivery = ReviewedDelivery(id: id, reviewer: reviewer, context: context, live: previewEnabled && target == .liveField) { [weak self] batch, timing in
+                if batch.contains(.ended) { self?.delivery = nil }
+                self?.event(id, .delivery(batch, timing))
+            }
+        }
         down = time; up = nil
         event(id, .milestone(.captureStarted))
         stream = capture { [weak self] in self?.receive($0, id: id) }
@@ -82,6 +91,7 @@ public enum DictationEvent {
             windowEnds = windowEnds.filter { $0.key <= cut }
             lastSampleTime = span.map { $0.start + Double(kept) / 16_000 }
         }
+        delivery?.release()
         up = time
         stream?.stop(); event(id, .level(0))
     }
@@ -89,11 +99,19 @@ public enum DictationEvent {
     public func useFloatingPreview(id: UUID) -> Bool { session.useFloatingPreview(id: id) }
 
     public func cancel(id: UUID) {
-        guard session.sessionID == id else { return }
+        guard session.sessionID == id else {
+            if delivery?.id == id { delivery?.cancel(timing()) }
+            return
+        }
         let effects = session.cancel(id: id)
         reset(id)
         event(id, .level(0))
-        event(id, .delivery(effects, timing()))
+        publish(id, effects, timing())
+    }
+
+    private func publish(_ id: UUID, _ effects: [SessionEffect], _ mark: UpdateTiming) {
+        if let delivery, delivery.id == id { delivery.accept(effects, mark) }
+        else { event(id, .delivery(effects, mark)) }
     }
 
     private func reset(_ id: UUID) {
@@ -128,7 +146,7 @@ public enum DictationEvent {
             let effects = session.release(id: id, through: through)
             if session.sessionID == nil {
                 let mark = timing(audio: lastSampleTime, final: true)
-                finishRecognition(id, effects: effects); reset(id); event(id, .delivery(effects, mark))
+                finishRecognition(id, effects: effects); reset(id); publish(id, effects, mark)
             } else { schedule() }
         case let .audio(raw):
             guard session.isCapturing, !sealed, let packet = raw.clipped(from: down, through: up) else { return }
@@ -175,7 +193,7 @@ public enum DictationEvent {
                     guard !Task.isCancelled, let self, self.session.sessionID == id else { return }
                     let effects = self.session.finishRaw(id: id, text: text)
                     let mark = self.timing(audio: self.lastSampleTime, started: start, finished: DictationClock.now, final: true)
-                    self.finishRecognition(id, effects: effects); self.reset(id); self.event(id, .delivery(effects, mark))
+                    self.finishRecognition(id, effects: effects); self.reset(id); self.publish(id, effects, mark)
                 } catch { if !Task.isCancelled { self?.fail(error, id: id, stage: .recognitionFailed(error as? RecognitionError)) } }
             }
             return
@@ -196,7 +214,7 @@ public enum DictationEvent {
                 let final = self.session.sessionID == nil
                 let mark = self.timing(window: window, audio: audioTime, started: start, finished: finish, final: final)
                 if final { self.finishRecognition(id, effects: effects); self.reset(id) }
-                self.event(id, .delivery(effects, mark))
+                self.publish(id, effects, mark)
                 self.schedule()
             } catch {
                 guard !Task.isCancelled, let self, self.session.sessionID == id else { return }

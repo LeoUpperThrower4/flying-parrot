@@ -30,6 +30,7 @@ for exe in "$app/Contents/MacOS/FlyingParrotApp" "$input/Contents/MacOS/ParrotIn
   done < "$tmp/rpaths"
 done
 sh Scripts/embed-runtime.sh "$app"
+sh Scripts/embed-reviewer.sh "$app"
 codesign --force --sign - --timestamp=none "$input"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep "$app"

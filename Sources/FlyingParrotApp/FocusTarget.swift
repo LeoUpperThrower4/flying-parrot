@@ -88,6 +88,19 @@ final class FocusTarget {
         default: throw AppIssue.focus
         }
     }
+    /// Snapshot once, before the first preview write. Unsupported reads are not
+    /// delivery failures. Never request content from a protected or non-target field.
+    func reviewContext() throws -> String? {
+        try validate()
+        guard editable || socket != nil, let field else { return nil }
+        return Self.readContext(value: { attribute(field, kAXValueAttribute) as? String },
+            count: { attribute(field, kAXNumberOfCharactersAttribute) as? Int }, range: { text(field, in: $0) })
+    }
+    static func readContext(value: () -> String?, count: () -> Int?, range: (NSRange) -> String?) -> String? {
+        if let value = value() { return value }
+        guard let size = count(), size >= 0, size < NSNotFound else { return nil }
+        return range(NSRange(location: 0, length: size))
+    }
     func validate() throws {
         try validateField()
         if socket == nil, let field {

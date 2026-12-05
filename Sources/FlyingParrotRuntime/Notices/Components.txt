@@ -14,5 +14,15 @@ Model repository revision: 5359861c739e955e79d9a303bcbc70fb988958b1
 File: ggml-small-q5_1.bin (190085487 bytes)
 SHA-256: ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
 
+llama.cpp b13019 — https://github.com/ggml-org/llama.cpp
+Source revision: 7f6ead10de4fdc3ddd5028db4de6d1dd3d8694b2.
+Arm64 ggml and llama libraries: see llama.cpp-LICENSE.txt.
+
+Gemma 4 E2B IT weights (downloaded separately, not in app):
+https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF
+Repository revision: 2a8538c2e2d4687953a86c422c7c623cfd022880
+File: gemma-4-E2B-it-Q4_0.gguf (2841481184 bytes)
+SHA-256: 8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52
+
 macOS supplies Metal, Accelerate, Foundation, CoreFoundation, CoreML, libc++,
 libobjc and libSystem; these system libraries are not redistributed.
