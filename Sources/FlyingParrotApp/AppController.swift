@@ -209,7 +209,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         Task { do { try await store.savePreferences(next); prefs = next; applyDock() } catch { report(error) }; saving = false; refreshPermissions() }
     }
     func recordShortcut() {
-        guard loaded, !saving, !recordingShortcut else { return }; recordingShortcut = true; keys?.suspend(); assigned = nil
+        guard loaded, !saving, !recordingShortcut, !down else { return }; recordingShortcut = true; keys?.suspend(); assigned = nil
         var capture = HotkeyCapture()
         recorder = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
             guard let self, self.settings?.isKeyWindow == true else { return event }
@@ -222,8 +222,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             case .flagsChanged: input = .modifiersChanged
             default: return event
             }
-            var mods = Set<Hotkey.Modifier>(); let f = event.modifierFlags
-            if f.contains(.command) { mods.insert(.command) }; if f.contains(.option) { mods.insert(.option) }; if f.contains(.control) { mods.insert(.control) }; if f.contains(.shift) { mods.insert(.shift) }
+            let mods = event.modifierFlags.hotkeyModifiers
             if let key = capture.handle(input, modifiers: mods) {
                 do {
                     try self.registerKeys(); try self.keys?.set(key); self.keys?.suspend()

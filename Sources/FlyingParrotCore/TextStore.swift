@@ -2,9 +2,9 @@ import Foundation
 
 public struct Hotkey: Codable, Equatable, Sendable {
     public enum Modifier: String, Codable, Sendable { case control, option, shift, command }
-    public var keyCode: UInt16
+    public var keyCode: UInt16?
     public var modifiers: Set<Modifier>
-    public init(keyCode: UInt16, modifiers: Set<Modifier>) { self.keyCode = keyCode; self.modifiers = modifiers }
+    public init(keyCode: UInt16? = nil, modifiers: Set<Modifier>) { self.keyCode = keyCode; self.modifiers = modifiers }
 }
 
 public struct Preferences: Codable, Equatable, Sendable {

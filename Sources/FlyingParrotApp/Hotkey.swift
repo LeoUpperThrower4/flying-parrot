@@ -2,12 +2,24 @@ import AppKit
 import Carbon
 import FlyingParrotCore
 
+extension NSEvent.ModifierFlags {
+    var hotkeyModifiers: Set<Hotkey.Modifier> {
+        var result: Set<Hotkey.Modifier> = []
+        if contains(.control) { result.insert(.control) }
+        if contains(.option) { result.insert(.option) }
+        if contains(.shift) { result.insert(.shift) }
+        if contains(.command) { result.insert(.command) }
+        return result
+    }
+}
+
 extension Hotkey {
     var carbon: UInt32 { modifiers.reduce(0) { value, mod in
         value | UInt32([Modifier.command: cmdKey, .shift: shiftKey, .option: optionKey, .control: controlKey][mod]!)
     } }
     var label: String {
         let prefix = [(Modifier.control,"⌃"),(.option,"⌥"),(.shift,"⇧"),(.command,"⌘")].filter { modifiers.contains($0.0) }.map(\.1).joined()
+        guard let keyCode else { return prefix }
         if keyCode == 49 { return prefix + " Espaço" }
         let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource().takeRetainedValue()
         guard let ptr = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData) else { return prefix + " Tecla \(keyCode)" }
@@ -24,6 +36,8 @@ extension Hotkey {
 final class GlobalHotkey {
     var action: ((UInt32, Bool, Double) -> Void)?
     private var chord: EventHotKeyRef?, handler: EventHandlerRef?
+    private var localFlags: Any?, globalFlags: Any?
+    private var modifierChord: ModifierHotkey?
     private var escapeTap: CFMachPort?, escapeSource: CFRunLoopSource?
     private static let signature: UInt32 = 0x46504431
     init() throws {
@@ -38,11 +52,32 @@ final class GlobalHotkey {
         guard status == noErr else { throw AppIssue.hotkey }
     }
     func set(_ shortcut: Hotkey) throws {
-        var new: EventHotKeyRef?; guard !shortcut.modifiers.isEmpty, shortcut.keyCode != 53,
-            RegisterEventHotKey(UInt32(shortcut.keyCode), shortcut.carbon, .init(signature: Self.signature, id: 1), GetApplicationEventTarget(), 0, &new) == noErr else { throw AppIssue.hotkey }
-        if let chord { UnregisterEventHotKey(chord) }; chord = new
+        guard !shortcut.modifiers.isEmpty, shortcut.keyCode != 53 else { throw AppIssue.hotkey }
+        if let code = shortcut.keyCode {
+            var new: EventHotKeyRef?
+            guard RegisterEventHotKey(UInt32(code), shortcut.carbon, .init(signature: Self.signature, id: 1), GetApplicationEventTarget(), 0, &new) == noErr else { throw AppIssue.hotkey }
+            suspend(); chord = new
+        } else {
+            // AppKit's global monitor excludes this app, so observe local flags too.
+            guard let global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] in self?.flagsChanged($0) }) else { throw AppIssue.hotkey }
+            guard let local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] event in
+                self?.flagsChanged(event); return event
+            }) else { NSEvent.removeMonitor(global); throw AppIssue.hotkey }
+            suspend(); localFlags = local; globalFlags = global
+            modifierChord = ModifierHotkey(required: shortcut.modifiers, currentlyDown: NSEvent.modifierFlags.hotkeyModifiers)
+        }
     }
-    func suspend() { if let chord { UnregisterEventHotKey(chord); self.chord = nil } }
+    private func flagsChanged(_ event: NSEvent) {
+        if let press = modifierChord?.update(event.modifierFlags.hotkeyModifiers) {
+            action?(1, press, event.timestamp)
+        }
+    }
+    func suspend() {
+        if let chord { UnregisterEventHotKey(chord); self.chord = nil }
+        if let localFlags { NSEvent.removeMonitor(localFlags); self.localFlags = nil }
+        if let globalFlags { NSEvent.removeMonitor(globalFlags); self.globalFlags = nil }
+        modifierChord = nil
+    }
     func armEscape() throws {
         guard escapeTap == nil, let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
             options: .defaultTap, eventsOfInterest: (1 << CGEventType.keyDown.rawValue), callback: { _, type, event, data in
