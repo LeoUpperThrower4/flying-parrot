@@ -40,11 +40,14 @@ final class FocusTarget {
     private let originalSelection: String?
     private var socket: CompositionSocket?
     private let editable: Bool
+    private let allowCaretRepair: Bool
     var target: DictationTarget { socket != nil ? .markedField : editable ? .plainField : .noField }
     init(preview: Bool, helperHash: Data?) throws {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != getpid() else { throw AppIssue.focus }
         pid = front.processIdentifier; app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.12)
+        // cmux can report zero with no selection regardless of the visible terminal cursor.
+        allowCaretRepair = front.bundleIdentifier != nil && front.bundleIdentifier != "com.cmuxterm.app"
         field = try Self.focused(app)
         if let field {
             AXUIElementSetMessagingTimeout(field, 0.12)
@@ -64,15 +67,21 @@ final class FocusTarget {
         if status == .noValue || status == .attributeUnsupported { return nil }
         guard status == .success, let object, CFGetTypeID(object) == AXUIElementGetTypeID() else { throw AppIssue.focus }; return (object as! AXUIElement)
     }
-    func validate() throws {
+    private func validateField() throws {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw AppIssue.focus }
         let now = try Self.focused(app)
         switch (now, field) {
         case (nil, nil): return
         case let (current?, old?) where CFEqual(current, old):
-            guard attribute(old, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
-                  socket != nil || (selection(old) == original && (originalSelection == nil || attribute(old, kAXSelectedTextAttribute) as? String == originalSelection)) else { throw AppIssue.focus }
+            guard attribute(old, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else { throw AppIssue.focus }
         default: throw AppIssue.focus
+        }
+    }
+    func validate() throws {
+        try validateField()
+        if socket == nil, let field {
+            guard selection(field) == original,
+                  originalSelection == nil || attribute(field, kAXSelectedTextAttribute) as? String == originalSelection else { throw AppIssue.focus }
         }
     }
     func compose(_ confirmed: String, _ marked: String, final: Bool) throws -> CompositionReply {
@@ -88,12 +97,18 @@ final class FocusTarget {
     }
     func insert(_ string: String) throws {
         if socket != nil { _ = try compose(string, "", final: true); return }
-        try validate(); guard editable, let field, let original,
-            AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, string as CFString) == .success else { throw AppIssue.delivery }
-        // Verify the slice if exposed; otherwise use the target's synchronous AX success + caret acknowledgment.
-        let inserted = NSRange(location: original.location, length: string.utf16.count)
-        guard selection(field) == NSRange(location: NSMaxRange(inserted), length: 0),
-              text(field, in: inserted).map({ $0 == string }) ?? true else { throw AppIssue.delivery }
+        guard editable, let field, let original else { throw AppIssue.delivery }
+        try validateField()
+        let delivery = PlainInsertion(validateBeforeWrite: validate, validateField: validateField,
+            selection: { selection(field) }, characterCount: { attribute(field, kAXNumberOfCharactersAttribute) as? Int },
+            text: { text(field, in: $0) }, insert: {
+                AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, $0 as CFString) == .success
+            }, moveCaret: { caret in
+                var range = CFRange(location: caret.location, length: 0)
+                guard let value = AXValueCreate(.cfRange, &range) else { return false }
+                return AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
+            })
+        try delivery.deliver(string, replacing: original, previousSelection: originalSelection, allowRepair: allowCaretRepair)
     }
 }
 

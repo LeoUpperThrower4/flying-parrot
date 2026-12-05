@@ -15,7 +15,7 @@ let package = Package(
         .target(name: "ParrotComposition"),
         .executableTarget(name: "ParrotInput", dependencies: ["ParrotComposition"]),
         .executableTarget(name: "FlyingParrotApp", dependencies: ["FlyingParrotRuntime", "FlyingParrotCore", "ParrotComposition"]),
-        .testTarget(name: "FlyingParrotAppTests", dependencies: ["ParrotComposition"]),
+        .testTarget(name: "FlyingParrotAppTests", dependencies: ["FlyingParrotApp", "ParrotComposition"]),
         .binaryTarget(name: "whisper", path: "Vendor/whisper.xcframework"),
         .target(name: "FlyingParrotRuntime", dependencies: ["FlyingParrotCore", "whisper"],
                 resources: [.copy("Notices")]),
