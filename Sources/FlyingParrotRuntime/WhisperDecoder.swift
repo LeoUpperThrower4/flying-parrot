@@ -1,5 +1,6 @@
 import FlyingParrotCore
 import Foundation
+import Metal
 import whisper
 
 public enum RecognitionError: Error, Equatable {
@@ -25,7 +26,19 @@ public actor WhisperDecoder: WindowDecoder {
     private var sessionID: UUID?
 
     public init(model: URL) throws {
-        guard let context = whisper_init_from_file_with_params_no_state(model.path, whisper_context_default_params()) else {
+        var params = whisper_context_default_params()
+        // ggml's embedded BF16 kernels require MSL 3.1. The default language
+        // depends on the host executable's linked SDK as well as the OS.
+        // An incompatible Metal pipeline aborts inside whisper_init_state;
+        // choose CPU before loading the weights, not after a failed decode.
+        if #available(macOS 14, *) {
+            if MTLCompileOptions().languageVersion.rawValue < MTLLanguageVersion.version3_1.rawValue {
+                params.use_gpu = false
+            }
+        } else {
+            params.use_gpu = false
+        }
+        guard let context = whisper_init_from_file_with_params_no_state(model.path, params) else {
             throw RecognitionError.modelUnavailable
         }
         guard whisper_is_multilingual(context) != 0 else {
