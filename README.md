@@ -1,3 +1,5 @@
+<img src="App/Parrot.svg" alt="Logo do Flying Parrot" width="128">
+
 # Flying Parrot
 
 Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espaço** em um campo de texto, fale e solte: o [Whisper](https://github.com/openai/whisper) transcreve a frase no próprio Mac usando o motor [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Depois de baixar o modelo uma vez, você pode ditar sem internet, conta ou chave de API.
