@@ -8,7 +8,7 @@ source="$root/Vendor/whisper.xcframework/macos-arm64_x86_64/whisper.framework"
 [ -d "$app/Contents/MacOS" ] && [ -f "$app/Contents/Info.plist" ] || { echo 'missing staged app' >&2; exit 1; }
 name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 exe="$app/Contents/MacOS/$name"
-lipo -verify_arch arm64 "$exe"
+lipo "$exe" -verify_arch arm64
 expected='54261622705edc2702fbb24503f9c525bd9cc31715396666ec6b157635464036'
 [ "$(shasum -a 256 "$source/whisper" | awk '{print $1}')" = "$expected" ] || { echo 'unexpected engine hash' >&2; exit 1; }
 otool -arch arm64 -L "$exe" | grep -Fq '@rpath/whisper.framework/Versions/Current/whisper ' || { echo 'app executable must link FlyingParrotRuntime/whisper' >&2; exit 1; }
