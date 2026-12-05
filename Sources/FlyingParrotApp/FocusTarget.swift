@@ -5,10 +5,11 @@ import FlyingParrotCore
 import ParrotComposition
 
 enum AppIssue: LocalizedError {
-    case focus, delivery, hotkey, secureField, settings, install
+    case focus, delivery, hotkey, secureField, settings, install, writeRefused, readback, caret, clipboard
     var errorDescription: String? { switch self {
     case .focus: return "O foco ou a seleção mudou. Ditado cancelado."
-    case .delivery: return "O editor não confirmou a entrega. Não repetimos a inserção."
+    case .clipboard: return "Não foi possível gravar na área de transferência."
+    case .delivery, .writeRefused, .readback, .caret: return "O editor não confirmou a entrega. Não repetimos a inserção."
     case .hotkey: return "Atalho indisponível. Escolha outra combinação nas configurações."
     case .secureField: return "Ditado indisponível em um campo protegido."
     case .settings: return "Não foi possível carregar os dados locais."
@@ -42,8 +43,8 @@ final class FocusTarget {
     private let editable: Bool
     private let allowCaretRepair: Bool
     var target: DictationTarget { socket != nil ? .markedField : editable ? .plainField : .noField }
-    init(preview: Bool, helperHash: Data?) throws {
-        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let front = NSWorkspace.shared.frontmostApplication,
+    init(front: NSRunningApplication?, preview: Bool, helperHash: Data?) throws {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let front,
               front.processIdentifier != getpid() else { throw AppIssue.focus }
         pid = front.processIdentifier; app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.12)
         // cmux can report zero with no selection regardless of the visible terminal cursor.

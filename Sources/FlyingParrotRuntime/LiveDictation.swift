@@ -16,7 +16,14 @@ public struct UpdateTiming: Sendable {
     }
 }
 
+/// Content-free milestones. Capture and recognition may overlap during live preview.
+public enum DictationMilestone: Equatable {
+    case captureStarted, captureStopped(hasAudio: Bool), captureFailed(MicrophoneError?)
+    case recognitionStarted, recognitionEnded(hasText: Bool), recognitionFailed(RecognitionError?)
+}
+
 public enum DictationEvent {
+    case milestone(DictationMilestone)
     case input(Microphone, fallback: Bool)
     case level(Float) // linear RMS, 0 on release/cancel
     case delivery([SessionEffect], UpdateTiming)
@@ -34,7 +41,7 @@ public enum DictationEvent {
     private var down = 0.0
     private var up: Double?
     private var pcm = [Float]()
-    private var rawOnly = false, sealed = false
+    private var rawOnly = false, sealed = false, recognitionStarted = false
     private var through: Int64 { Int64(pcm.count) }
     private var windowEnds = [Int64: Double]()
     private struct PacketClock { let start: Double; let samples: Range<Int64> }
@@ -50,10 +57,11 @@ public enum DictationEvent {
         self.decoder = decoder; self.capture = capture; self.event = event
     }
 
-    @discardableResult public func press(target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary,
+    @discardableResult public func press(id: UUID = UUID(), target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary,
                                           microphoneID: String?, at time: Double = DictationClock.now) -> UUID? {
-        guard time.isFinite, let id = session.press(target: target, previewEnabled: previewEnabled, vocabulary: vocabulary) else { return nil }
+        guard time.isFinite, let id = session.press(id: id, target: target, previewEnabled: previewEnabled, vocabulary: vocabulary) else { return nil }
         down = time; up = nil
+        event(id, .milestone(.captureStarted))
         stream = capture { [weak self] in self?.receive($0, id: id) }
         stream?.start(preferred: microphoneID)
         return id
@@ -90,7 +98,7 @@ public enum DictationEvent {
 
     private func reset(_ id: UUID) {
         inference?.cancel(); inference = nil; stream?.stop(); stream = nil
-        pcm = []; packetClock = []; rawOnly = false; sealed = false; windowEnds = [:]; lastSampleTime = nil; up = nil
+        recognitionStarted = false; pcm = []; packetClock = []; rawOnly = false; sealed = false; windowEnds = [:]; lastSampleTime = nil; up = nil
         Task { [decoder] in await decoder.discard(sessionID: id) }
     }
 
@@ -100,8 +108,9 @@ public enum DictationEvent {
                      corrected: DictationClock.now, released: final ? up : nil)
     }
 
-    private func fail(_ error: Error, id: UUID) {
+    private func fail(_ error: Error, id: UUID, stage: DictationMilestone? = nil) {
         guard session.sessionID == id else { return }
+        event(id, .milestone(stage ?? .captureFailed(error as? MicrophoneError)))
         let failure: Error = pcm.isEmpty ? error : PendingRecording(id: id, pcm: pcm, decoder: decoder)
         cancel(id: id); event(id, .failure(failure))
     }
@@ -114,11 +123,12 @@ public enum DictationEvent {
         case .stopped:
             guard up != nil else { fail(MicrophoneError.interrupted, id: id); return }
             guard !sealed else { return }; sealed = true
+            event(id, .milestone(.captureStopped(hasAudio: !pcm.isEmpty)))
             if rawOnly { schedule(); return }
             let effects = session.release(id: id, through: through)
             if session.sessionID == nil {
                 let mark = timing(audio: lastSampleTime, final: true)
-                reset(id); event(id, .delivery(effects, mark))
+                finishRecognition(id, effects: effects); reset(id); event(id, .delivery(effects, mark))
             } else { schedule() }
         case let .audio(raw):
             guard session.isCapturing, !sealed, let packet = raw.clipped(from: down, through: up) else { return }
@@ -142,10 +152,20 @@ public enum DictationEvent {
         }
     }
 
+    private func beginRecognition(_ id: UUID) {
+        guard !recognitionStarted else { return }
+        recognitionStarted = true; event(id, .milestone(.recognitionStarted))
+    }
+    private func finishRecognition(_ id: UUID, effects: [SessionEffect]) {
+        guard recognitionStarted else { return }
+        let hasText = effects.contains { if case .record = $0 { return true }; return false }
+        event(id, .milestone(.recognitionEnded(hasText: hasText)))
+    }
     private func schedule() {
         guard inference == nil, let id = session.sessionID else { return }
         if rawOnly {
             guard sealed else { return }
+            beginRecognition(id)
             let first = Int(session.rawStart)
             let samples = first == 0 ? pcm : Array(pcm[first...])
             inference = Task { [weak self, decoder] in
@@ -155,12 +175,13 @@ public enum DictationEvent {
                     guard !Task.isCancelled, let self, self.session.sessionID == id else { return }
                     let effects = self.session.finishRaw(id: id, text: text)
                     let mark = self.timing(audio: self.lastSampleTime, started: start, finished: DictationClock.now, final: true)
-                    self.reset(id); self.event(id, .delivery(effects, mark))
-                } catch { if !Task.isCancelled { self?.fail(error, id: id) } }
+                    self.finishRecognition(id, effects: effects); self.reset(id); self.event(id, .delivery(effects, mark))
+                } catch { if !Task.isCancelled { self?.fail(error, id: id, stage: .recognitionFailed(error as? RecognitionError)) } }
             }
             return
         }
         guard let window = session.nextWindow else { return }
+        beginRecognition(id)
         let range = window.decoderSamples
         let samples = Array(pcm[Int(range.lowerBound)..<Int(range.upperBound)])
         let audioTime = windowEnds.removeValue(forKey: range.upperBound) ?? lastSampleTime
@@ -174,7 +195,7 @@ public enum DictationEvent {
                 let effects = try self.session.accept(words, for: window)
                 let final = self.session.sessionID == nil
                 let mark = self.timing(window: window, audio: audioTime, started: start, finished: finish, final: final)
-                if final { self.reset(id) }
+                if final { self.finishRecognition(id, effects: effects); self.reset(id) }
                 self.event(id, .delivery(effects, mark))
                 self.schedule()
             } catch {

@@ -6,7 +6,7 @@ import FlyingParrotCore
 import FlyingParrotRuntime
 import ParrotComposition
 
-enum SectionPage: String, CaseIterable { case dictation = "Ditado", vocabulary = "Vocabulário", history = "Histórico" }
+enum SectionPage: String, CaseIterable { case dictation = "Ditado", vocabulary = "Vocabulário", history = "Histórico", developer = "Developer" }
 enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, loading, ready, failed(String) }
 
 @MainActor final class AppController: NSObject, ObservableObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
@@ -25,6 +25,8 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     @Published private(set) var floatingChosen = UserDefaults.standard.bool(forKey: "floatingWithoutInputSource")
     private var sourceVerifiedThisLaunch = false
     var sourceHint: String { sourceActive ? "Fonte selecionada e conectada; o campo precisa aceitar texto marcado." : "Instale e selecione a fonte Flying Parrot para marcar texto no cursor." }
+    let diagnostics = DeveloperDiagnostics()
+    private var cleanupTimer: Timer?
     private let writes = PendingHistoryWrites()
     private var terminating = false
     private var pendingRecordings = [PendingRecording]()
@@ -40,6 +42,10 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundle = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { $0.processIdentifier != getpid() }) {
             other.activate(); NSApp.terminate(nil); return
+        }
+        let launch = UUID(); diagnostics.mark(launch, .launch, .succeeded, kind: .general); diagnostics.end(launch)
+        cleanupTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.diagnostics.prune() }
         }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); status = item
         item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flying Parrot"); item.button?.toolTip = "Flying Parrot"
@@ -77,8 +83,8 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
         terminating = true; cancel(); keys?.suspend()
-        guard !writes.isEmpty else { return .terminateNow }
-        Task { await writes.drain(); sender.reply(toApplicationShouldTerminate: true) }
+        cleanupTimer?.invalidate()
+        Task { await writes.drain(); await diagnostics.drain(); sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) { cancel(); endRecorder(); installTask?.cancel(); keys = nil }
@@ -86,7 +92,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     func windowDidResignKey(_ notification: Notification) { if recordingShortcut, (notification.object as? NSWindow) === settings { endRecorder() } }
     func windowWillClose(_ notification: Notification) { if (notification.object as? NSWindow) === settings { endRecorder() } }
     @objc private func sleeping() { cancel(); down = false }
-    @objc private func checkFocus() { guard let target else { return }; do { try target.validate() } catch { cancel(); indicator.message(AppIssue.focus.localizedDescription) } }
+    @objc private func checkFocus() { guard let target else { return }; do { try target.validate() } catch { if let session { diagnostics.mark(session, .focus, .failed, reason: DiagnosticReason(error)) }; cancel(); indicator.message(AppIssue.focus.localizedDescription) } }
     private func report(_ error: Error) { message = failureText(error); indicator.message(message, seconds: 4) }
     private func failureText(_ error: Error) -> String {
         switch error {
@@ -107,16 +113,17 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     func installModel() {
         guard loaded, installTask == nil else { return }; setup = .checking
+        let attempt = UUID(); diagnostics.mark(attempt, .model, .started, kind: .general)
         installTask = Task { [self] in
-            defer { installTask = nil }
+            defer { diagnostics.end(attempt); installTask = nil }
             do {
                 let url = try await models.ensureReady { [weak self] progress in DispatchQueue.main.async {
                     guard let self, self.installTask != nil, self.setup != .ready else { return }
                     switch progress { case .checking: self.setup = .checking; case let .downloading(n, total): self.setup = .progress(n,total); if self.onboarding == nil { self.openSetup() }; case .verifying: self.setup = .verifying; case .ready: self.setup = .loading }
                 } }
                 let decoder = try await Task.detached(priority: .userInitiated) { try WhisperDecoder(model: url) }.value
-                runtime = LiveDictation(decoder: decoder) { [weak self] id, event in self?.receive(id, event) }; setup = .ready; refreshPermissions()
-            } catch { setup = .failed(failureText(error)); openSetup() }
+                runtime = LiveDictation(decoder: decoder) { [weak self] id, event in self?.receive(id, event) }; setup = .ready; diagnostics.mark(attempt, .model, .succeeded); refreshPermissions()
+            } catch { diagnostics.mark(attempt, .model, .failed, reason: DiagnosticReason(error)); setup = .failed(failureText(error)); openSetup() }
         }
     }
     private func registerKeys() throws {
@@ -151,18 +158,22 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         if !pressed { down = false; if let session { indicator.stop(); runtime?.release(id: session, at: time) }; return }
         guard !down else { return }; down = true
         guard ready, session == nil, !recovering, let runtime else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        let id = UUID(); diagnostics.mark(id, .target, .started, editor: front?.bundleIdentifier.flatMap(EditorIdentifier.init(rawValue:)))
         do {
-            let pin = try FocusTarget(preview: prefs.previewEnabled, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
-            guard let id = runtime.press(target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) else { pin.cancel(); keys?.disarmEscape(); return }
-            session = id; target = pin; failureID = nil; indicator.start()
+            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
+            diagnostics.mark(id, .target, .succeeded)
+            session = id; target = pin; failureID = nil
+            guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) != nil else { pin.cancel(); finish(); return }
+            guard session == id else { return }; indicator.start()
             focusTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFocus() } }
-        } catch { report(error) }
+        } catch { diagnostics.mark(id, .target, .failed, reason: DiagnosticReason(error)); diagnostics.end(id); report(error) }
     }
     private func cancel() {
         guard let id = session else { return }; runtime?.cancel(id: id)
         if session == id { target?.cancel(); finish() }
     }
-    private func finish() { target = nil; session = nil; focusTimer?.invalidate(); focusTimer = nil; keys?.disarmEscape(); indicator.stop() }
+    private func finish() { if let session { diagnostics.end(session) }; target = nil; session = nil; focusTimer?.invalidate(); focusTimer = nil; keys?.disarmEscape(); indicator.stop() }
     private func receive(_ id: UUID, _ event: DictationEvent) {
         if case let .failure(error) = event, session == id || failureID == id {
             if let recording = error as? PendingRecording { pendingRecordings.append(recording) }
@@ -170,6 +181,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         }
         guard session == id, let target else { return }
         switch event {
+        case let .milestone(point): diagnostics.receive(id, point)
         case .failure: break
         case let .input(_, fallback): if fallback && down { indicator.message("Usando o microfone padrão do Mac") }
         case let .level(value): indicator.level(value)
@@ -183,17 +195,18 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
                             guard runtime?.useFloatingPreview(id: id) == true else { throw AppIssue.delivery }
                             if down { indicator.preview = tail.split(whereSeparator: \.isWhitespace).suffix(6).joined(separator: " "); DeliveryTrace.point("floating-view-model", timing) }
                         } else { DeliveryTrace.point("marked-ack", timing) }
-                    case let .finishMarked(tail): _ = try target.compose(tail, "", final: true); DeliveryTrace.point("final-marked-ack", timing)
-                    case .cancelMarked: if !target.cancel() { notice = "O editor não confirmou a remoção da prévia. Confira o campo." }
+                    case let .finishMarked(tail): try diagnostics.inserting(id) { _ = try target.compose(tail, "", final: true) }; DeliveryTrace.point("final-marked-ack", timing)
+                    case .cancelMarked: if !target.cancel() { diagnostics.mark(id, .preview, .failed, reason: .previewRemoval); notice = "O editor não confirmou a remoção da prévia. Confira o campo." }
                     case let .floatingPreview(words): try target.validate(); if down { indicator.preview = words; DeliveryTrace.point("floating-view-model", timing) }
-                    case let .insertFinal(words): try target.insert(words); DeliveryTrace.point("final-field-ack", timing)
-                    case let .clipboard(words, note): try target.validate(); try Self.copyText(words); DeliveryTrace.point("final-clipboard-ack", timing); notice = note
+                    case let .insertFinal(words): try diagnostics.inserting(id) { try target.insert(words) }; DeliveryTrace.point("final-field-ack", timing)
+                    case let .clipboard(words, note): try diagnostics.inserting(id, result: .clipboard) { try target.validate(); try Self.copyText(words) }; DeliveryTrace.point("final-clipboard-ack", timing); notice = note
                     case let .record(completion):
                         saveCompletion(completion)
                     case .ended: failureID = id; finish(); if let notice { indicator.message(notice) }
                     }
                 }
             } catch {
+                if !effects.contains(.ended) { diagnostics.mark(id, .preview, .failed, reason: DiagnosticReason(error)) }
                 target.cancel(); cancel(); report(error)
                 // A rejected final insert must not be retried in the editor, but
                 // the completed transcript is still useful independently of delivery.
@@ -214,7 +227,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         }
     }
     private static func copyText(_ text: String) throws {
-        let board = NSPasteboard.general; board.clearContents(); guard board.setString(text, forType: .string) else { throw AppIssue.delivery }
+        let board = NSPasteboard.general; board.clearContents(); guard board.setString(text, forType: .string) else { throw AppIssue.clipboard }
     }
     func copy(_ text: String) { do { try Self.copyText(text); indicator.message("Texto copiado", seconds: 1.5) } catch { report(error) } }
     @objc private func recoverRecording() {

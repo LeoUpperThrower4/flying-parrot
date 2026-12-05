@@ -4,7 +4,7 @@ import FlyingParrotRuntime
 
 private let actionGreen = Color(red: 0.09, green: 0.45, blue: 0.30)
 private func pronKey(_ phrase: String) -> String { phrase.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() }
-private struct Heading: View {
+struct Heading: View {
     let title: String, caption: String
     var body: some View { VStack(alignment: .leading, spacing: 6) { Text(title).font(.system(size: 22, weight: .semibold)); Text(caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
 }
@@ -68,8 +68,8 @@ struct PreferencesView: View {
             }.padding(.horizontal, 10).padding(.vertical, 24).frame(width: 154).background(.quaternary.opacity(0.55))
             Divider()
             ScrollView { VStack(alignment: .leading, spacing: 19) {
-                switch model.page { case .dictation: dictation; case .vocabulary: words; case .history: log }
-                if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.red) }
+                switch model.page { case .dictation: dictation; case .vocabulary: words; case .history: log; case .developer: DeveloperPage(journal: model.diagnostics) }
+                if model.page != .developer && !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.red) }
             }.padding(26).frame(maxWidth: .infinity, alignment: .leading) }
         }.tint(actionGreen).alert("Limpar todo o histórico?", isPresented: $confirmClear) {
             Button("Cancelar", role: .cancel) {}; Button("Limpar histórico", role: .destructive) { model.erase(nil) }

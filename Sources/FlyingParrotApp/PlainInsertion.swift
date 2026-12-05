@@ -19,7 +19,7 @@ struct PlainInsertion {
         let start = NSRange(location: original.location, length: 0)
         let before = allowRepair ? characterCount() : nil
         try validateBeforeWrite()
-        guard insert(string) else { throw AppIssue.delivery }
+        guard insert(string) else { throw AppIssue.writeRefused }
         try validateField()
         let matches = text(slice).map { $0.utf16.elementsEqual(string.utf16) }
         let current = selection()
@@ -32,10 +32,10 @@ struct PlainInsertion {
               let before, before >= NSMaxRange(original), let after = characterCount(), after >= NSMaxRange(slice),
               before - original.length == after - size,
               before != after || previousSelection.map({ !$0.utf16.elementsEqual(string.utf16) }) == true
-        else { throw AppIssue.delivery }
+        else { throw AppIssue.readback }
         try validateField()
-        guard selection() == start, moveCaret(end) else { throw AppIssue.delivery }
+        guard selection() == start, moveCaret(end) else { throw AppIssue.caret }
         try validateField()
-        guard selection() == end else { throw AppIssue.delivery }
+        guard selection() == end else { throw AppIssue.caret }
     }
 }

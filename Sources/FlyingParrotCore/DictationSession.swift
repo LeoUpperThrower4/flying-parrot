@@ -76,9 +76,8 @@ public struct DictationSession: Sendable {
     public var nextWindow: DecodeWindow? { state?.next }
 
     /// Returns nil on repeat or while the previous key-up is still draining.
-    public mutating func press(target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary = Vocabulary()) -> UUID? {
+    public mutating func press(id: UUID = UUID(), target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary = Vocabulary()) -> UUID? {
         guard state == nil else { return nil }
-        let id = UUID()
         state = State(id: id, target: target, preview: previewEnabled, vocabulary: vocabulary)
         return id
     }
