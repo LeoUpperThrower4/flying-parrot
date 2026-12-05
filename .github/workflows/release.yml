@@ -3,7 +3,7 @@ name: Prepare draft macOS release
 # A tag push prepares the draft; a maintainer reviews and publishes it.
 on:
   push:
-    tags: ['v0.1']
+    tags: ['v[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/tags/v0.1'
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -55,4 +55,4 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$TAG" Flying-Parrot-arm64.dmg SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Flying Parrot $TAG" \
-            --notes 'Apple Silicon, macOS 13.3+. Baixe o DMG e SHA256SUMS; confira a soma antes de abrir. Veja instalação e autorização individual do Gatekeeper no README desta revisão. Assinatura ad hoc, sem notarização. Modelo multilíngue baixado pelo app na primeira abertura.'
+            --notes 'Apple Silicon, macOS 13.3+. Baixe o DMG e SHA256SUMS; confira a soma antes de abrir. Veja instalação e autorização individual do Gatekeeper no README desta revisão. Assinatura ad hoc, sem notarização. Whisper e Gemma 4 são baixados pelo app na primeira abertura.'

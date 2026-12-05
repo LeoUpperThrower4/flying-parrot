@@ -8,8 +8,8 @@ final class WhisperDecoderTests: XCTestCase {
         let pcm = pause + speech + brief + speech + pause + speech + pause
         let cut = pause.count + 2 * speech.count + brief.count + pause.count
         XCTAssertEqual(WhisperDecoder.phraseRanges(in: pcm), [0..<cut, cut..<pcm.count])
-        let shortEnd = speech + pause + speech.prefix(1_600) + pause + pause
-        XCTAssertEqual(WhisperDecoder.phraseRanges(in: Array(shortEnd)), [0..<shortEnd.count])
+        let shortEnd = speech + pause + Array(speech.prefix(1_600)) + pause + pause
+        XCTAssertEqual(WhisperDecoder.phraseRanges(in: shortEnd), [0..<shortEnd.count])
         XCTAssertEqual(WhisperDecoder.phraseRanges(in: pause), [0..<pause.count])
     }
 }

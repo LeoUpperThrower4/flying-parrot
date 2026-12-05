@@ -2,7 +2,7 @@
 
 # Flying Parrot
 
-Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espaço** em um campo de texto, fale e solte: o [Whisper](https://github.com/openai/whisper) transcreve a frase no próprio Mac usando o motor [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Nesta versão em desenvolvimento, o **Gemma 4** revisa a transcrição no Mac antes da entrega. Depois do primeiro preparo, os dois modelos funcionam sem internet, conta ou chave de API.
+Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espaço** em um campo de texto, fale e solte: o [Whisper](https://github.com/openai/whisper) transcreve a frase no próprio Mac usando o motor [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Por padrão, o **Gemma 4** revisa a transcrição no Mac antes da entrega. Depois do primeiro preparo, os dois modelos funcionam sem internet, conta ou chave de API.
 
 [Instalação](#instalação) · [Primeiro ditado](#primeiro-ditado) · [Desenvolvimento](#desenvolvimento) · [Como contribuir](#como-contribuir)
 
@@ -10,14 +10,14 @@ Flying Parrot é um dictator local para macOS. Segure **Control + Option + Espa�
 
 **Requisitos:** Mac com Apple Silicon e macOS 13.3 ou posterior. Para usar o `Flying Parrot.app` pronto, não é necessário instalar o Xcode.
 
-1. Em **Releases → v0.1 → Assets** deste repositório, baixe `Flying-Parrot-arm64.dmg` e `SHA256SUMS`.
+1. Em [Releases → versão mais recente](https://github.com/LeoUpperThrower4/flying-parrot/releases/latest), em **Assets**, baixe `Flying-Parrot-arm64.dmg` e `SHA256SUMS`.
 2. Na pasta dos dois arquivos, execute `shasum -a 256 -c SHA256SUMS`. Prossiga apenas se aparecer `Flying-Parrot-arm64.dmg: OK`. A soma verifica a integridade do arquivo, não a identidade de quem o publicou.
 3. Abra o DMG, arraste **Flying Parrot** para **Aplicativos**, ejete a imagem e abra a cópia instalada.
 
 <details>
 <summary>O macOS não reconhece o desenvolvedor. O que fazer?</summary>
 
-A v0.1 tem assinatura *ad hoc*, sem notarização. Se o único aviso for de desenvolvedor não identificado e você confiar na origem do arquivo, tente abrir o app e use **Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim**. Em caso de alerta de malware, arquivo danificado ou bloqueio administrativo, pare. Não desative o Gatekeeper. Consulte a [orientação da Apple](https://support.apple.com/pt-br/102445).
+O app tem assinatura *ad hoc*, sem notarização. Se o único aviso for de desenvolvedor não identificado e você confiar na origem do arquivo, tente abrir o app e use **Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim**. Em caso de alerta de malware, arquivo danificado ou bloqueio administrativo, pare. Não desative o Gatekeeper. Consulte a [orientação da Apple](https://support.apple.com/pt-br/102445).
 
 </details>
 
@@ -49,7 +49,7 @@ Na primeira compilação, o aplicativo fica em `dist/arm64/Flying Parrot.app`. S
 - [Motor de reconhecimento e modelo](RUNTIME.md)
 - [Evidências da revisão local e ensaio M1 pendente](docs/ACEITE-REVISAO-LOCAL.md)
 - [Testes e limites conhecidos](ACEITE.md)
-- [Como preparar a release v0.1](docs/RELEASE.md)
+- [Como preparar uma release](docs/RELEASE.md)
 
 ## Como contribuir
 
