@@ -1,5 +1,7 @@
 # Evidência da v1 — não é um aceite em M1
 
+Nos registros abaixo, `./comando` é o nome histórico do script de empacotamento. Para reproduzir os comandos na árvore atual, use `./package-macos.sh` em seu lugar.
+
 Referência: [SPEC.md](SPEC.md), SHA-256 `88f49017e8423353a858565e65fe75a90f31f4757b695ade740760c148f950a6`. A spec, `skills-lock.json` e os 22 arquivos de `.agents/` conferem com as somas de entrada desta etapa. Não havia revisão Git; não há URL de release, execução de CI nem instalação em Mac limpo. **Nenhuma linha abaixo significa aceite integral da regra nas condições da spec.**
 
 ## Candidato para ensaio no M1: `dist/v1-fp17/Flying-Parrot-arm64.dmg`

@@ -2,7 +2,7 @@
 # Build an application and a compressed read-only installation image. No network.
 set -eu
 cd "$(dirname "$0")"
-[ "$#" -le 1 ] || { echo 'usage: ./comando [new-output-directory]' >&2; exit 2; }
+[ "$#" -le 1 ] || { echo "usage: $0 [new-output-directory]" >&2; exit 2; }
 out=${1:-dist/arm64}; mkdir -p "$(dirname "$out")"
 if [ "$#" = 0 ] && [ -e "$out" ]; then out=$(mktemp -d dist/arm64.XXXXXX); else mkdir "$out"; fi
 work=$(mktemp -d "$out/.package.XXXXXX"); trap 'rm -rf "$work"' EXIT

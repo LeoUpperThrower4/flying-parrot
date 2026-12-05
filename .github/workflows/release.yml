@@ -1,14 +1,17 @@
 name: Prepare draft macOS release
 
-# Manually select an existing v* tag. This workflow never publishes a release.
-on: workflow_dispatch
+# A tag push prepares the draft; a maintainer reviews and publishes it.
+on:
+  push:
+    tags: ['v0.1']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    if: github.ref == 'refs/tags/v0.1'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -17,12 +20,15 @@ jobs:
       - name: Check host, spec and tests (no weights)
         run: |
           test "$(uname -m)" = arm64
+          for plist in App/Info.plist App/Input-Info.plist; do
+            test "v$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$GITHUB_REF_NAME"
+          done
           echo '88f49017e8423353a858565e65fe75a90f31f4757b695ade740760c148f950a6  SPEC.md' | shasum -a 256 -c -
           swift test --jobs 2
           sh Scripts/test-embedded-runtime.sh
       - name: Build and verify mounted DMG
         run: |
-          ./comando dist/release
+          ./package-macos.sh dist/release
           sh Scripts/test-package.sh dist/release/Flying-Parrot-arm64.dmg
           (cd dist/release && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
