@@ -25,6 +25,7 @@ final class TextStoreTests: XCTestCase {
         let store = TextStore(directory: dir)
         var prefs = try await store.preferences()
         XCTAssertTrue(prefs.previewEnabled); XCTAssertNil(prefs.microphoneID)
+        XCTAssertTrue(prefs.reviewerEnabled); prefs.reviewerEnabled = false
         prefs.previewEnabled = false; prefs.hotkey = .init(keyCode: 4, modifiers: [.command, .option])
         prefs.microphoneID = "mic-id"; prefs.hideDockIcon = true
         let vocabulary = [VocabularyEntry(pronunciation: "papagaio", spelling: "PapagaioDev")]
@@ -32,6 +33,16 @@ final class TextStoreTests: XCTestCase {
         let reopened = TextStore(directory: dir)
         let persistedPrefs = try await reopened.preferences(), entries = try await reopened.personalVocabulary()
         XCTAssertEqual(persistedPrefs, prefs); XCTAssertEqual(entries, vocabulary)
+    }
+
+    func testPreferencesFromBeforeReviewerSwitchKeepReviewEnabled() throws {
+        let json = #"{"previewEnabled":false,"hotkey":{"keyCode":4,"modifiers":["command"]},"microphoneID":"USB","hideDockIcon":true}"#
+        let prefs = try JSONDecoder().decode(Preferences.self, from: Data(json.utf8))
+        XCTAssertTrue(prefs.reviewerEnabled)
+        XCTAssertFalse(prefs.previewEnabled)
+        XCTAssertEqual(prefs.hotkey, .init(keyCode: 4, modifiers: [.command]))
+        XCTAssertEqual(prefs.microphoneID, "USB")
+        XCTAssertTrue(prefs.hideDockIcon)
     }
 
     func testFinalTextOnlyNewestFirstRetryDeleteClearReopen() async throws {

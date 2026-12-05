@@ -9,10 +9,21 @@ public struct Hotkey: Codable, Equatable, Sendable {
 
 public struct Preferences: Codable, Equatable, Sendable {
     public var previewEnabled = true
+    public var reviewerEnabled = true
     public var hotkey = Hotkey(keyCode: 49, modifiers: [.control, .option]) // physical Space
     public var microphoneID: String? = nil // nil follows the current system default
     public var hideDockIcon = false
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        previewEnabled = try values.decode(Bool.self, forKey: .previewEnabled)
+        // Older preferences predate the switch and always used the reviewer.
+        reviewerEnabled = try values.decodeIfPresent(Bool.self, forKey: .reviewerEnabled) ?? true
+        hotkey = try values.decode(Hotkey.self, forKey: .hotkey)
+        microphoneID = try values.decodeIfPresent(String.self, forKey: .microphoneID)
+        hideDockIcon = try values.decode(Bool.self, forKey: .hideDockIcon)
+    }
 }
 
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {

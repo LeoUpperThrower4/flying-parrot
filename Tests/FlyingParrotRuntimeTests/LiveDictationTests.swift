@@ -40,7 +40,42 @@ private actor TestDecoder: WindowDecoder {
     func discard(sessionID: UUID) {}
 }
 
+private actor CountingReviewer: TextReviewer {
+    private(set) var calls = 0
+    func review(_ transcript: String, context: String?) -> String {
+        calls += 1
+        return "Revisado."
+    }
+}
+
 final class LiveDictationTests: XCTestCase {
+    @MainActor func testReviewerCanBeDisabledAndReenabledBetweenPresses() async throws {
+        let reviewer = CountingReviewer()
+        var input: TestCapture!, preview: XCTestExpectation!, done: XCTestExpectation!
+        var effects = [SessionEffect]()
+        let run = LiveDictation(decoder: TestDecoder(), reviewer: reviewer, capture: { input = TestCapture($0); return input }) { _, event in
+            if case let .delivery(batch, _) = event {
+                effects += batch
+                if batch.contains(.ended) { done.fulfill() } else { preview.fulfill() }
+            }
+            if case .failure(let error) = event { XCTFail("\(error)") }
+        }
+        for (target, enabled) in [(DictationTarget.liveField, false), (.plainField, false), (.plainField, true)] {
+            effects = []; preview = expectation(description: "preview"); done = expectation(description: "delivery")
+            let id = try XCTUnwrap(run.press(target: target, previewEnabled: true, reviewerEnabled: enabled,
+                                             vocabulary: Vocabulary(), microphoneID: nil, at: 1))
+            input.send(.audio(.init(start: 1, pcm: Array(repeating: 1, count: 40_000))))
+            await fulfillment(of: [preview], timeout: 3)
+            run.release(id: id, at: 3.5); input.send(.stopped)
+            await fulfillment(of: [done], timeout: 3)
+            let expected = enabled ? "Revisado." : "useState"
+            XCTAssertTrue(effects.contains(target == .liveField ? .finishField(expected) : .insertFinal(expected)))
+            XCTAssertTrue(effects.contains(.record(.init(sessionID: id, text: expected))))
+            let calls = await reviewer.calls
+            XCTAssertEqual(calls, enabled ? 1 : 0)
+        }
+    }
+
     @MainActor func testBackloggedWindowsCorrectBeforeDeliveryAndSealLastBufferAtKeyUp() async throws {
         let decoder = TestDecoder(), done = expectation(description: "finished")
         var input: TestCapture!, effects: [SessionEffect] = [], marks: [UpdateTiming] = [], levels: [Float] = []

@@ -60,10 +60,10 @@ public enum DictationEvent {
         self.reviewer = reviewer; self.decoder = decoder; self.capture = capture; self.event = event
     }
 
-    @discardableResult public func press(id: UUID = UUID(), target: DictationTarget, previewEnabled: Bool, vocabulary: Vocabulary,
+    @discardableResult public func press(id: UUID = UUID(), target: DictationTarget, previewEnabled: Bool, reviewerEnabled: Bool = true, vocabulary: Vocabulary,
                                           microphoneID: String?, context: String? = nil, at time: Double = DictationClock.now) -> UUID? {
         guard delivery == nil, time.isFinite, let id = session.press(id: id, target: target, previewEnabled: previewEnabled, vocabulary: vocabulary) else { return nil }
-        if let reviewer {
+        if reviewerEnabled, let reviewer {
             delivery = ReviewedDelivery(id: id, reviewer: reviewer, context: context, live: previewEnabled && target == .liveField) { [weak self] batch, timing in
                 if batch.contains(.ended) { self?.delivery = nil }
                 self?.event(id, .delivery(batch, timing))

@@ -23,7 +23,7 @@ A v0.1 tem assinatura *ad hoc*, sem notarização. Se o único aviso for de dese
 
 ## Primeiro ditado
 
-1. Abra o Flying Parrot e aguarde o preparo do **Whisper small Q5_1** (190 MB) e do **Gemma 4 E2B IT Q4_0** (2,84 GB). Reserve cerca de 6 GB livres para a instalação. Não há opção a ativar para revisar. Autorize **Microfone** para captar a voz e **Acessibilidade** para inserir o texto no editor.
+1. Abra o Flying Parrot e aguarde o preparo do **Whisper small Q5_1** (190 MB) e do **Gemma 4 E2B IT Q4_0** (2,84 GB). Reserve cerca de 6 GB livres para a instalação. A revisão vem ativada. Para ditar sem chamar o Gemma 4, desative **Revisor** em **Configurações → Ditado**. Autorize **Microfone** para captar a voz e **Acessibilidade** para inserir o texto no editor.
 2. Em **Configurações → Ditado**, ative **Mostrar enquanto falo** e escolha **No cursor** para ver texto normal na própria caixa em campos compatíveis. Não precisa instalar uma fonte de entrada. A opção **Flutuante** mantém as palavras junto à onda até você soltar.
 3. Abra uma nota no Notas, clique no corpo da nota e segure **Control + Option + Espaço**. Diga “Lembrar de levar o carregador” e solte. A transcrição aparece onde estava o cursor. Se não houver campo gravável, o texto final vai para a área de transferência. Para cancelar o trecho em andamento, pressione **Esc**; o texto já confirmado permanece.
 

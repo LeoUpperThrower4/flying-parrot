@@ -160,10 +160,14 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         let front = NSWorkspace.shared.frontmostApplication
         let id = UUID(); diagnostics.mark(id, .target, .started, editor: front?.bundleIdentifier.flatMap(EditorIdentifier.init(rawValue:)))
         do {
-            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled && !floatingChosen, helperHash: helperHash); let context = try pin.reviewContext(); try keys?.armEscape()
+            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled && !floatingChosen, helperHash: helperHash)
+            let context: String?
+            if prefs.reviewerEnabled { context = try pin.reviewContext() }
+            else { try pin.validate(); context = nil }
+            try keys?.armEscape()
             diagnostics.mark(id, .target, .succeeded)
             session = id; target = pin; failureID = nil
-            guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, context: context, at: time) != nil else { pin.cancel(); finish(); return }
+            guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, reviewerEnabled: prefs.reviewerEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, context: context, at: time) != nil else { pin.cancel(); finish(); return }
             guard session == id else { return }; indicator.start()
             focusTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFocus() } }
         } catch { diagnostics.mark(id, .target, .failed, reason: DiagnosticReason(error)); diagnostics.end(id); report(error) }

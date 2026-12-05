@@ -33,7 +33,9 @@ Em **Configurações → Ditado**, ative **Mostrar enquanto falo** e escolha **N
 | VIVO-2 | Limitar a revisão à cauda do próprio ditado. | Continuar a frase para corrigir as últimas palavras; repetir movendo o cursor. | Os vizinhos e o prefixo confirmado não mudam; o app não escreve no novo cursor. | Conteúdo e seleção antes e depois. |
 | VIVO-3 | Concluir falas curtas sem repetir palavras. | Soltar antes da primeira janela; repetir depois de ver texto. | Na primeira há só a entrega final; na segunda entra só a diferença. | Uma frase no campo, igual ao registro final. |
 
-A prévia não espera o Gemma. No cursor, a revisão só substitui a frase provisória; uma pausa sozinha não a confirma. Quando o Whisper indica o início de outra frase, o prefixo fica estável. No flutuante, o revisor recebe o ditado inteiro na soltura. Em ambos, o indicador continua girando até a entrega. Se a revisão falhar ou expirar, o texto disponível é entregue sem alerta de revisão. O texto legível do campo é contexto local, lido antes da primeira prévia, não um trecho a inserir nem um dado de diagnóstico.
+Em **Configurações → Ditado**, desative **Revisor** para usar a transcrição sem chamar o Gemma, tanto na prévia quanto na entrega final. A escolha vale a partir do próximo ditado e fica salva ao fechar o app.
+
+Com o Revisor ativado, a prévia não espera o Gemma. No cursor, a revisão só substitui a frase provisória; uma pausa sozinha não a confirma. Quando o Whisper indica o início de outra frase, o prefixo fica estável. No flutuante, o revisor recebe o ditado inteiro na soltura. Em ambos, o indicador continua girando até a entrega. Se a revisão falhar ou expirar, o texto disponível é entregue sem alerta de revisão. O texto legível do campo é contexto local, lido antes da primeira prévia, não um trecho a inserir nem um dado de diagnóstico.
 
 O modo ao vivo precisa de um cursor sem seleção e de um editor que exponha seleção e texto graváveis e leitura por faixa via Acessibilidade. A cada revisão, o app confere campo, seleção e conteúdo antes de substituir o sufixo. Não simula teclas nem regrava o documento. Esc remove apenas a cauda ainda verificável.
 

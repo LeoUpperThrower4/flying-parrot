@@ -84,6 +84,9 @@ struct PreferencesView: View {
                     if let id = model.prefs.microphoneID, !model.microphones.contains(where: { $0.id == id }) { Text("Entrada indisponível").tag(id) }
                 }.labelsHidden().frame(maxWidth: 200)
             }; Divider()
+            ActionRow(title: "Revisor", note: "Desative para entregar a transcrição sem revisão pelo Gemma 4.") {
+                Toggle("Revisor", isOn: Binding(get: { model.prefs.reviewerEnabled }, set: { value in model.changePrefs { $0.reviewerEnabled = value } })).labelsHidden().toggleStyle(.switch)
+            }; Divider()
             ActionRow(title: "Mostrar enquanto falo", note: "Desative para inserir o texto apenas ao soltar o atalho.") {
                 Toggle("Mostrar enquanto falo", isOn: Binding(get: { model.prefs.previewEnabled }, set: { value in model.changePrefs { $0.previewEnabled = value } })).labelsHidden().toggleStyle(.switch)
             }
