@@ -6,7 +6,13 @@ out=${1:-"$root/dist/Flying Parrot.app"}; [ "$#" -le 1 ] && [ ! -e "$out" ] || {
 [ "$(uname -m)" = arm64 ] || { echo 'Build on Apple Silicon.' >&2; exit 1; }
 mkdir -p "$(dirname "$out")"; tmp=$(mktemp -d "$(dirname "$out")/.parrot-build.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Flying Parrot.app"; input="$app/Contents/Helpers/ParrotInput.app"
-swift build -c release --product FlyingParrotApp --jobs 2
+# Metal chooses its default shader language from the main executable's linked
+# SDK. Don't let SwiftPM stamp the deployment target as the SDK too: MSL 3.0
+# omits BF16 kernels that whisper.cpp requests on newer GPUs.
+sdk=$(xcrun --sdk macosx --show-sdk-version)
+[ "${sdk%%.*}" -ge 14 ] || { echo 'Building the app requires macOS SDK 14 or later.' >&2; exit 1; }
+swift build -c release --product FlyingParrotApp --jobs 2 --sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 13.3 -Xlinker "$sdk"
 swift build -c release --product ParrotInput --jobs 2
 bin=$(swift build -c release --show-bin-path)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$input/Contents/MacOS" "$input/Contents/Resources"

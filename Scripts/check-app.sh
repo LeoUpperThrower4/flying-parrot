@@ -9,6 +9,9 @@ for bundle in "$app" "$helper" "$fw"; do
 done
 engine='@rpath/whisper.framework/Versions/Current/whisper'
 exe="$app/Contents/MacOS/FlyingParrotApp"
+# Check the host executable, not whisper.framework: Metal uses the host SDK.
+sdk=$(xcrun vtool -show-build "$exe" | awk '$1 == "sdk" { print $2 }')
+[ "${sdk%%.*}" -ge 14 ] || { echo "Host SDK $sdk is too old for Whisper's BF16 Metal kernels." >&2; exit 1; }
 otool -L "$exe" | grep -Fq "$engine "
 otool -l "$exe" | grep -Fq 'path @executable_path/../Frameworks (offset '
 for file in "$exe" "$helper/Contents/MacOS/ParrotInput" "$fw/whisper"; do

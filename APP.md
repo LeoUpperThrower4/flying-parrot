@@ -1,6 +1,6 @@
 # Usar o Flying Parrot
 
-**macOS 13.3+, Apple Silicon.** Em uma máquina com Xcode e suas ferramentas de linha de comando:
+**macOS 13.3+, Apple Silicon.** Para compilar, use Xcode com o SDK do macOS 14 ou posterior e as ferramentas de linha de comando. O mínimo para executar o app continua sendo macOS 13.3:
 
 ```sh
 ./comando                                # → dist/arm64/ (primeira execução)
