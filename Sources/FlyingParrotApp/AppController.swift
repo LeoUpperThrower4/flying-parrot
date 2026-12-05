@@ -153,7 +153,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     private func key(_ key: UInt32, pressed: Bool, at time: Double) {
         if key == 2 { if pressed { cancel() }; return }
-        if !pressed { down = false; if let session { indicator.stop(); runtime?.release(id: session, at: time) }; return }
+        if !pressed { down = false; if let session { indicator.beginProcessing(); runtime?.release(id: session, at: time) }; return }
         guard !down else { return }; down = true
         guard ready, session == nil, !recovering, let runtime else { return }
         let front = NSWorkspace.shared.frontmostApplication
