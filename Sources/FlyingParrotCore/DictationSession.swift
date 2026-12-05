@@ -18,7 +18,7 @@ public struct DecodeWindow: Equatable, Sendable {
     public var decoderSamples: Range<Int64> { max(0, mutableFrom - 8_000)..<newSamples.upperBound }
 }
 
-public enum DictationTarget: Sendable { case markedField, plainField, noField }
+public enum DictationTarget: Sendable { case liveField, markedField, plainField, noField }
 
 public struct CompletedDictation: Equatable, Sendable {
     public let sessionID: UUID
@@ -32,6 +32,10 @@ public enum SessionEffect: Equatable, Sendable {
     case compose(newlyCommitted: String, marked: String)
     case finishMarked(String)
     case cancelMarked
+    // Ordinary document text. Only the previous mutable tail may be replaced.
+    case updateField(committing: String, tail: String)
+    case finishField(String)
+    case cancelField
     case floatingPreview(String)
     case insertFinal(String)
     case clipboard(text: String, notice: String)
@@ -60,7 +64,7 @@ public struct DictationSession: Sendable {
         var boundaryWords = [TimedWord]()
         var confirmed = ""
         var tail = ""
-        var inline: Bool { preview && target == .markedField }
+        var inline: Bool { preview && (target == .liveField || target == .markedField) }
 
         var next: DecodeWindow? {
             if replayTail && held { return nil }
@@ -100,7 +104,7 @@ public struct DictationSession: Sendable {
     }
 
     public mutating func useFloatingPreview(id: UUID) -> Bool {
-        guard var s = state, s.id == id, s.inline, s.confirmed.isEmpty else { return false }
+        guard var s = state, s.id == id, s.inline, s.target == .markedField, s.confirmed.isEmpty else { return false }
         s.target = .plainField; state = s; return true
     }
 
@@ -117,7 +121,12 @@ public struct DictationSession: Sendable {
     public mutating func cancel(id: UUID) -> [SessionEffect] {
         guard let s = state, s.id == id else { return [] }
         state = nil
-        return s.inline ? [.cancelMarked, .ended] : [.ended]
+        return Self.cancellation(s)
+    }
+
+    private static func cancellation(_ s: State) -> [SessionEffect] {
+        guard s.inline else { return [.ended] }
+        return [s.target == .liveField ? .cancelField : .cancelMarked, .ended]
     }
 
     /// Pull one window at a time. Supply a whole hypothesis for decoderSamples,
@@ -138,7 +147,8 @@ public struct DictationSession: Sendable {
         // On update four, freeze the first two audio buckets. Defer a rewrite
         // spanning the boundary as one unit so its source is never emitted twice.
         var cutoff = s.frontier
-        if s.sequence >= 4 && !s.replayTail {
+        // Live text is visible on update one; retain two windows of context for revision.
+        if s.sequence >= (s.target == .liveField ? 3 : 4) && !s.replayTail {
             cutoff = (s.sequence - 2) * Self.windowFrames
             // Points at the cutoff belong to the mutable side. A vocabulary
             // rewrite ending there can include such a point. Conservatively defer
@@ -156,6 +166,7 @@ public struct DictationSession: Sendable {
         s.tail = Self.fragment(mutable.dropFirst(stable.count), after: s.confirmed)
         state = s
         if !s.held && s.next == nil { return finish(s, undelivered: delta) }
+        if s.inline && s.target == .liveField { return [.updateField(committing: delta, tail: s.tail)] }
         if s.inline { return [.compose(newlyCommitted: delta, marked: s.tail)] }
         if s.preview {
             let lastSix = (s.confirmed + s.tail).split(whereSeparator: \.isWhitespace).suffix(6).joined(separator: " ")
@@ -216,9 +227,10 @@ public struct DictationSession: Sendable {
     private mutating func finish(_ s: State, undelivered: String = "") -> [SessionEffect] {
         state = nil
         let text = s.confirmed + s.tail
-        guard !text.isEmpty else { return s.inline ? [.cancelMarked, .ended] : [.ended] }
+        guard !text.isEmpty else { return Self.cancellation(s) }
         let delivery: SessionEffect
-        if s.inline { delivery = .finishMarked(undelivered + s.tail) }
+        if s.inline && s.target == .liveField { delivery = .finishField(undelivered + s.tail) }
+        else if s.inline { delivery = .finishMarked(undelivered + s.tail) }
         else if s.target == .noField { delivery = .clipboard(text: text, notice: "transcript on clipboard") }
         else { delivery = .insertFinal(text) }
         return [delivery, .record(.init(sessionID: s.id, text: text)), .ended]

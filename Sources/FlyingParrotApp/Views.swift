@@ -25,12 +25,9 @@ struct SetupView: View {
                 }
                 if model.prefs.previewEnabled {
                     Text(model.sourceHint).font(.callout)
-                    if !model.sourceActive {
-                        HStack { Button("Instalar e selecionar fonte", action: model.installSource); Button(model.floatingChosen ? "Flutuante escolhida" : "Usar flutuante", action: model.useFloatingSource).disabled(model.floatingChosen) }
-                    }
                 }
                 Divider(); VStack(alignment: .leading, spacing: 5) { Text("Como ditar").fontWeight(.semibold); Text("Segure \(model.shortcutLabel), fale e solte para finalizar.") }
-                HStack { Text("Esc cancela a parte provisória.").font(.callout).foregroundStyle(.secondary); Spacer(); Button("Configurar prévia no cursor…", action: model.openPreferences) }
+                HStack { Text("Esc cancela a parte provisória.").font(.callout).foregroundStyle(.secondary); Spacer(); Button("Configurar ditado…", action: model.openPreferences) }
             case let .failed(reason):
                 Heading(title: "Preparo interrompido", caption: "O modelo é necessário para reconhecer a fala localmente. Confira a conexão e o espaço disponível neste Mac.")
                 Divider(); Text(reason).foregroundStyle(.secondary).textSelection(.enabled); Button("Tentar novamente", action: model.retrySetup).buttonStyle(.borderedProminent)
@@ -87,12 +84,19 @@ struct PreferencesView: View {
                     if let id = model.prefs.microphoneID, !model.microphones.contains(where: { $0.id == id }) { Text("Entrada indisponível").tag(id) }
                 }.labelsHidden().frame(maxWidth: 200)
             }; Divider()
-            ActionRow(title: "Mostrar prévia", note: "Acompanhe o trecho provisório enquanto fala.") {
-                Toggle("Mostrar prévia", isOn: Binding(get: { model.prefs.previewEnabled }, set: { value in model.changePrefs { $0.previewEnabled = value } })).labelsHidden().toggleStyle(.switch)
+            ActionRow(title: "Mostrar enquanto falo", note: "Desative para inserir o texto apenas ao soltar o atalho.") {
+                Toggle("Mostrar enquanto falo", isOn: Binding(get: { model.prefs.previewEnabled }, set: { value in model.changePrefs { $0.previewEnabled = value } })).labelsHidden().toggleStyle(.switch)
             }
         }.disabled(model.saving).onAppear { model.refreshDevices() }
         Divider()
-        VStack(alignment: .leading, spacing: 9) { Text("Prévia no cursor").fontWeight(.semibold); Text(model.sourceHint).foregroundStyle(.secondary); Button("Instalar e selecionar fonte", action: model.installSource) }
+        if model.prefs.previewEnabled {
+            ActionRow(title: "Onde mostrar", note: "Campos compatíveis recebem texto normal. Só as últimas palavras podem mudar.") {
+                Picker("Onde mostrar", selection: Binding(get: { model.floatingChosen }, set: model.chooseFloating)) {
+                    Text("No cursor").tag(false); Text("Flutuante").tag(true)
+                }.labelsHidden()
+            }
+        }
+        VStack(alignment: .leading, spacing: 9) { Text("Compatibilidade").fontWeight(.semibold); Text(model.sourceHint).foregroundStyle(.secondary); Button("Instalar e selecionar fonte", action: model.installSource) }
         Divider(); HStack { VStack(alignment: .leading, spacing: 4) { Text(model.setup == .ready ? "Modelo instalado · Disponível offline" : "Preparar o ditado local").fontWeight(.medium); Text("Só o texto final fica salvo.").foregroundStyle(.secondary) }; Spacer(); Button("Ver estado…", action: model.openSetup) }
     }
     @ViewBuilder private var words: some View {

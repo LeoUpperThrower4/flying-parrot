@@ -60,6 +60,22 @@ final class SyntheticSpeechTests: XCTestCase {
         let final = try await recognize(pcm, using: model)
         XCTAssertFalse(final.isEmpty, "smoke only")
     }
+    @MainActor func testShortPortugueseDictationPublishesRealWordsWhileHeld() async throws {
+        let decoder = try WhisperDecoder(model: pinnedModel())
+        var pcm = try await render(portuguese, language: "pt-BR")
+        let size = Int(DictationSession.windowFrames)
+        pcm = Array(pcm.prefix(size)) + Array(repeating: 0, count: max(0, size - pcm.count))
+        var s = DictationSession()
+        let id = try XCTUnwrap(s.press(target: .liveField, previewEnabled: true))
+        s.captured(id: id, through: Int64(size))
+        let window = try XCTUnwrap(s.nextWindow)
+        let result = try await decoder.words(for: window, pcm: pcm)
+        guard case let .updateField(_, tail) = try s.accept(result, for: window).first else { return XCTFail() }
+        XCTAssertTrue(s.isCapturing); XCTAssertTrue(words(tail).contains("revisar"), tail)
+        XCTAssertEqual(s.release(id: id, through: Int64(size)).first, .finishField(tail))
+        await decoder.discard(sessionID: id)
+    }
+
     @MainActor func testRawDecoderReturnsContinuousSpeechWithoutWordAlignment() async throws {
         let decoder = try WhisperDecoder(model: pinnedModel()), id = UUID()
         let pcm = try await render("Estou falando para testar se o ditado consegue escrever esta frase inteira sem parar no meio.", language: "pt-BR")

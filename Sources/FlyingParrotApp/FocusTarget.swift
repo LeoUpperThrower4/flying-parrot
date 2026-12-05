@@ -40,9 +40,10 @@ final class FocusTarget {
     private let original: NSRange?
     private let originalSelection: String?
     private var socket: CompositionSocket?
+    private var live: LiveFieldWriting?
     private let editable: Bool
     private let allowCaretRepair: Bool
-    var target: DictationTarget { socket != nil ? .markedField : editable ? .plainField : .noField }
+    var target: DictationTarget { live != nil ? .liveField : (editable || socket != nil ? .plainField : .noField) }
     init(front: NSRunningApplication?, preview: Bool, helperHash: Data?) throws {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let front,
               front.processIdentifier != getpid() else { throw AppIssue.focus }
@@ -59,7 +60,16 @@ final class FocusTarget {
             originalSelection = original?.length == 0 ? nil : attribute(field, kAXSelectedTextAttribute) as? String
             if let original, original.length > 0 && editable && originalSelection?.utf16.count != original.length { throw AppIssue.focus }
         } else { original = nil; editable = false; originalSelection = nil }
-        if (preview || !editable), field != nil, let original, original.length == 0, let helperHash,
+        if preview, editable, allowCaretRepair, let field, let original, original.length == 0, original.location < NSNotFound {
+            var writable = DarwinBoolean(false), names: CFArray?
+            if AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute as CFString, &writable) == .success, writable.boolValue,
+               AXUIElementCopyParameterizedAttributeNames(field, &names) == .success,
+               (names as? [String])?.contains(kAXStringForRangeParameterizedAttribute) == true {
+                live = LiveFieldWriting(caret: original.location)
+            }
+        }
+        // The optional input source can still deliver the final text in non-AX clients.
+        if !editable, field != nil, let original, original.length == 0, let helperHash,
            let candidate = try? CompositionSocket.client(helperHash: helperHash),
            (try? candidate.request(.begin(pid: pid, caret: original.location))) == .accepted { socket = candidate }
     }
@@ -81,7 +91,7 @@ final class FocusTarget {
     func validate() throws {
         try validateField()
         if socket == nil, let field {
-            guard selection(field) == original,
+            guard selection(field) == (live?.caret ?? original),
                   originalSelection == nil || attribute(field, kAXSelectedTextAttribute) as? String == originalSelection else { throw AppIssue.focus }
         }
     }
@@ -96,20 +106,26 @@ final class FocusTarget {
         defer { socket = nil }; guard let socket else { return true }
         return (try? socket.request(.abandon)) == .accepted
     }
+    func updateField(_ delta: String, _ tail: String) throws {
+        guard let live, let field else { throw AppIssue.delivery }
+        try live.update(committing: delta, tail: tail, using: writer(for: field), allowRepair: allowCaretRepair)
+    }
     func insert(_ string: String) throws {
         if socket != nil { _ = try compose(string, "", final: true); return }
         guard editable, let field, let original else { throw AppIssue.delivery }
         try validateField()
-        let delivery = PlainInsertion(validateBeforeWrite: validate, validateField: validateField,
+        try writer(for: field).deliver(string, replacing: original, previousSelection: originalSelection, allowRepair: allowCaretRepair)
+    }
+    private func writer(for field: AXUIElement) -> PlainInsertion {
+        PlainInsertion(validateBeforeWrite: validate, validateField: validateField,
             selection: { selection(field) }, characterCount: { attribute(field, kAXNumberOfCharactersAttribute) as? Int },
             text: { text(field, in: $0) }, insert: {
                 AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, $0 as CFString) == .success
             }, moveCaret: { caret in
-                var range = CFRange(location: caret.location, length: 0)
+                var range = CFRange(location: caret.location, length: caret.length)
                 guard let value = AXValueCreate(.cfRange, &range) else { return false }
                 return AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
             })
-        try delivery.deliver(string, replacing: original, previousSelection: originalSelection, allowRepair: allowCaretRepair)
     }
 }
 

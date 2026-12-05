@@ -23,8 +23,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     @Published var saving = false
     @Published private(set) var sourceActive = false
     @Published private(set) var floatingChosen = UserDefaults.standard.bool(forKey: "floatingWithoutInputSource")
-    private var sourceVerifiedThisLaunch = false
-    var sourceHint: String { sourceActive ? "Fonte selecionada e conectada; o campo precisa aceitar texto marcado." : "Instale e selecione a fonte Flying Parrot para marcar texto no cursor." }
+    var sourceHint: String { sourceActive ? "Fonte opcional conectada para entrega final em outros editores." : "A escrita ao vivo usa Acessibilidade. A fonte é opcional para entrega final em outros editores." }
     let diagnostics = DeveloperDiagnostics()
     private var cleanupTimer: Timer?
     private let writes = PendingHistoryWrites()
@@ -37,7 +36,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     private var session: UUID?, failureID: UUID?, target: FocusTarget?, focusTimer: Timer?, permissionTimer: Timer?
     private var down = false, loaded = false
     var shortcutLabel: String { prefs.hotkey.label }
-    var ready: Bool { setup == .ready && microphoneAllowed && axAllowed && loaded && (!prefs.previewEnabled || sourceVerifiedThisLaunch || floatingChosen) && !terminating }
+    var ready: Bool { setup == .ready && microphoneAllowed && axAllowed && loaded && !terminating }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundle = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { $0.processIdentifier != getpid() }) {
@@ -70,7 +69,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             do {
                 let data = try TextStore.applicationSupport(); store = data
                 prefs = try await data.preferences(); personal = try await data.personalVocabulary(); history = try await data.history(); loaded = true
-                applyDock(); if prefs.previewEnabled && !sourceActive && !floatingChosen { openSetup() }; installModel()
+                applyDock(); installModel()
             } catch { setup = .failed(failureText(error)); openSetup(); report(error) }
         }
     }
@@ -134,7 +133,6 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             let active = InputSourceSetup.selected && helperHash.map { hash in
                 (try? CompositionSocket.client(helperHash: hash).request(.status)) == .accepted
             } == true
-            if active { sourceVerifiedThisLaunch = true }
             if active != sourceActive { sourceActive = active }
         }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, ax = AXIsProcessTrusted()
@@ -148,9 +146,9 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         else { openSystem("com.apple.preference.security?Privacy_Microphone") }
     }
     func openSystem(_ pane: String) { if let url = URL(string: "x-apple.systempreferences:" + pane) { NSWorkspace.shared.open(url) } }
-    func useFloatingSource() { floatingChosen = true; UserDefaults.standard.set(true, forKey: "floatingWithoutInputSource"); refreshPermissions() }
+    func chooseFloating(_ value: Bool) { floatingChosen = value; UserDefaults.standard.set(value, forKey: "floatingWithoutInputSource") }
     func installSource() {
-        do { try InputSourceSetup.install(); floatingChosen = false; UserDefaults.standard.removeObject(forKey: "floatingWithoutInputSource"); message = "Aguardando confirmação da fonte de entrada…"; refreshPermissions() }
+        do { try InputSourceSetup.install(); message = "Aguardando confirmação da fonte de entrada…"; refreshPermissions() }
         catch { report(error); openSystem("com.apple.Keyboard-Settings.extension") }
     }
     private func key(_ key: UInt32, pressed: Bool, at time: Double) {
@@ -161,7 +159,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
         let front = NSWorkspace.shared.frontmostApplication
         let id = UUID(); diagnostics.mark(id, .target, .started, editor: front?.bundleIdentifier.flatMap(EditorIdentifier.init(rawValue:)))
         do {
-            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
+            let pin = try FocusTarget(front: front, preview: prefs.previewEnabled && !floatingChosen, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
             diagnostics.mark(id, .target, .succeeded)
             session = id; target = pin; failureID = nil
             guard runtime.press(id: id, target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) != nil else { pin.cancel(); finish(); return }
@@ -190,6 +188,15 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             do {
                 for effect in effects {
                     switch effect {
+                    case let .updateField(delta, tail):
+                        try target.updateField(delta, tail); DeliveryTrace.point("live-field-ack", timing)
+                    case let .finishField(tail):
+                        try diagnostics.inserting(id) { try target.updateField(tail, "") }; DeliveryTrace.point("final-field-ack", timing)
+                    case .cancelField:
+                        do { try target.updateField("", "") } catch {
+                            diagnostics.mark(id, .preview, .failed, reason: .previewRemoval)
+                            notice = "O trecho recente foi mantido. Confira o campo."
+                        }
                     case let .compose(delta, tail):
                         if try target.compose(delta, tail, final: false) == .firstMarkIgnored {
                             guard runtime?.useFloatingPreview(id: id) == true else { throw AppIssue.delivery }

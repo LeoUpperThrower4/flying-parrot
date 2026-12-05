@@ -24,7 +24,7 @@ A v0.1 tem assinatura *ad hoc*, sem notarização. Se o único aviso for de dese
 ## Primeiro ditado
 
 1. Abra o Flying Parrot e aguarde o download do modelo **Whisper small Q5_1** (190 MB). Autorize **Microfone** para captar a voz e **Acessibilidade** para inserir o texto no editor.
-2. Escolha **Usar flutuante** para começar sem instalar uma fonte de entrada. Para ver a prévia no cursor em editores compatíveis, escolha **Instalar e selecionar fonte**.
+2. Em **Configurações → Ditado**, ative **Mostrar enquanto falo** e escolha **No cursor** para ver texto normal na própria caixa em campos compatíveis. Não precisa instalar uma fonte de entrada. A opção **Flutuante** mantém as palavras junto à onda até você soltar.
 3. Abra uma nota no Notas, clique no corpo da nota e segure **Control + Option + Espaço**. Diga “Lembrar de levar o carregador” e solte. A transcrição aparece onde estava o cursor. Se não houver campo gravável, o texto final vai para a área de transferência. Para cancelar o trecho em andamento, pressione **Esc**; o texto já confirmado permanece.
 
 No menu da onda, use **Histórico** para copiar ou apagar transcrições e **Configurações** para trocar o atalho, escolher o microfone ou adicionar palavras ao vocabulário. Se o texto não aparecer no editor, consulte [Configurações → Developer](APP.md#quando-o-ditado-não-aparece-no-editor) pelo horário da tentativa.

@@ -10,19 +10,36 @@ struct PlainInsertion {
     let insert: (String) -> Bool
     let moveCaret: (NSRange) -> Bool
 
-    func deliver(_ string: String, replacing original: NSRange, previousSelection: String?, allowRepair: Bool) throws {
+    /// Some browser AX trees publish the new selection a few milliseconds after a successful setter.
+    /// Poll only reads, only while the selection is one of the expected transitional states.
+    func awaitSelection(_ expected: NSRange, from previous: Set<NSRange>, until deadline: TimeInterval) throws {
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            try validateField()
+            guard let current = selection(), current != expected, previous.contains(current) else { return }
+            Thread.sleep(forTimeInterval: 0.004)
+        }
+    }
+
+    func deliver(_ string: String, replacing original: NSRange, previousSelection: String?, allowRepair: Bool,
+                 waitForAX: Bool = false) throws {
         let size = string.utf16.count
         guard original.location >= 0, original.length >= 0,
               original.location < NSNotFound - max(size, original.length) else { throw AppIssue.delivery }
         let slice = NSRange(location: original.location, length: size)
         let end = NSRange(location: NSMaxRange(slice), length: 0)
         let start = NSRange(location: original.location, length: 0)
-        let before = allowRepair ? characterCount() : nil
+        let verifyingDeletion = waitForAX && size == 0 && original.length > 0
+        let before = (allowRepair || verifyingDeletion) ? characterCount() : nil
+        if verifyingDeletion, before == nil { throw AppIssue.readback }
         try validateBeforeWrite()
         guard insert(string) else { throw AppIssue.writeRefused }
+        if waitForAX { try awaitSelection(end, from: Set([original, start]), until: ProcessInfo.processInfo.systemUptime + 0.08) }
         try validateField()
         let matches = text(slice).map { $0.utf16.elementsEqual(string.utf16) }
         let current = selection()
+        if verifyingDeletion, let before {
+            guard before >= NSMaxRange(original), characterCount() == before - original.length else { throw AppIssue.readback }
+        }
         // Keep the ordinary synchronous AX acknowledgment for fields without a slice API.
         if current == end, matches != false { return }
 
