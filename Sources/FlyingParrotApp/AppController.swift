@@ -74,6 +74,7 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     func applicationWillTerminate(_ notification: Notification) { cancel(); endRecorder(); installTask?.cancel(); keys = nil }
     func applicationDidResignActive(_ notification: Notification) { endRecorder() }
+    func windowDidResignKey(_ notification: Notification) { if recordingShortcut, (notification.object as? NSWindow) === settings { endRecorder() } }
     func windowWillClose(_ notification: Notification) { if (notification.object as? NSWindow) === settings { endRecorder() } }
     @objc private func sleeping() { cancel(); down = false }
     @objc private func checkFocus() { guard let target else { return }; do { try target.validate() } catch { cancel(); indicator.message(AppIssue.focus.localizedDescription) } }
@@ -209,12 +210,27 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
     }
     func recordShortcut() {
         guard loaded, !saving, !recordingShortcut else { return }; recordingShortcut = true; keys?.suspend(); assigned = nil
-        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.settings else { return event }; if event.keyCode == 53 { self.endRecorder(); return nil }
+        var capture = HotkeyCapture()
+        recorder = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+            guard let self, self.settings?.isKeyWindow == true else { return event }
+            let input: HotkeyCapture.Event
+            switch event.type {
+            case .keyDown:
+                if event.keyCode == 53 { self.endRecorder(); return nil }
+                input = .keyDown(event.keyCode, isRepeat: event.isARepeat)
+            case .keyUp: input = .keyUp(event.keyCode)
+            case .flagsChanged: input = .modifiersChanged
+            default: return event
+            }
             var mods = Set<Hotkey.Modifier>(); let f = event.modifierFlags
             if f.contains(.command) { mods.insert(.command) }; if f.contains(.option) { mods.insert(.option) }; if f.contains(.control) { mods.insert(.control) }; if f.contains(.shift) { mods.insert(.shift) }
-            guard !mods.isEmpty && !event.isARepeat else { return nil }; let key = Hotkey(keyCode: event.keyCode, modifiers: mods)
-            do { try self.registerKeys(); try self.keys?.set(key); self.keys?.suspend(); self.changePrefs { $0.hotkey = key }; self.endRecorder(refresh: false) } catch { self.message = AppIssue.hotkey.localizedDescription }; return nil
+            if let key = capture.handle(input, modifiers: mods) {
+                do {
+                    try self.registerKeys(); try self.keys?.set(key); self.keys?.suspend()
+                    self.changePrefs { $0.hotkey = key }; self.endRecorder(refresh: false)
+                } catch { self.message = AppIssue.hotkey.localizedDescription }
+            }
+            return event.type == .flagsChanged ? event : nil
         }
     }
     func endRecorder(refresh: Bool = true) { if let recorder { NSEvent.removeMonitor(recorder); self.recorder = nil }; recordingShortcut = false; if refresh { refreshPermissions() } }

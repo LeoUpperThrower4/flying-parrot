@@ -78,7 +78,7 @@ struct PreferencesView: View {
     @ViewBuilder private var dictation: some View {
         Heading(title: "Ditado", caption: "Escolha como iniciar o ditado e acompanhar a fala.")
         VStack(spacing: 0) {
-            ActionRow(title: "Atalho", note: model.recordingShortcut ? "Pressione o novo atalho… Esc cancela." : "Segure para falar. Solte para finalizar.") {
+            ActionRow(title: "Atalho", note: model.recordingShortcut ? "Segure ⌃, ⌥, ⇧ ou ⌘ com outra tecla. Solte para salvar. Esc cancela." : "Segure para falar. Solte para finalizar.") {
                 if model.recordingShortcut { Button("Cancelar") { model.endRecorder() } } else { Text(model.shortcutLabel).font(.system(.body, design: .monospaced)); Button("Alterar…", action: model.recordShortcut) }
             }; Divider()
             ActionRow(title: "Microfone", note: "Padrão acompanha o macOS.") {
