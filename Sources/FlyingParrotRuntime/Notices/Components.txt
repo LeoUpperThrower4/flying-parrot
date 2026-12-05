@@ -1,0 +1,18 @@
+Flying Parrot local inference components
+
+whisper.cpp v1.7.6 and ggml — https://github.com/ggml-org/whisper.cpp
+Source revision: a8d002cfd879315632a579e73f0148d06959de36
+Release library includes libwhisper, ggml, ggml-base, ggml-cpu (including
+llamafile SGEMM), ggml-metal (embedded shaders) and ggml-blas. See
+whisper-cpp-LICENSE.txt and llamafile-LICENSE.txt. Metal YaRN code: MIT
+licensed, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
+
+OpenAI Whisper multilingual small weights, GGML Q5_1 (downloaded separately, not in app):
+https://github.com/openai/whisper — see openai-whisper-LICENSE.txt.
+GGML conversion: https://huggingface.co/ggerganov/whisper.cpp
+Model repository revision: 5359861c739e955e79d9a303bcbc70fb988958b1
+File: ggml-small-q5_1.bin (190085487 bytes)
+SHA-256: ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
+
+macOS supplies Metal, Accelerate, Foundation, CoreFoundation, CoreML, libc++,
+libobjc and libSystem; these system libraries are not redistributed.

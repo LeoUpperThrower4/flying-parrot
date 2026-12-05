@@ -1,0 +1,36 @@
+# Usar o Flying Parrot
+
+**macOS 13.3+, Apple Silicon.** Em uma máquina com Xcode e suas ferramentas de linha de comando:
+
+```sh
+./comando                                # → dist/arm64/ (primeira execução)
+swift test --jobs 2                     # sem modelo, microfone nem mudanças no sistema
+```
+
+O build não faz download. Para outra saída, passe um **diretório novo** como argumento. Veja no [README](README.md) a instalação pelo DMG e a autorização individual do Gatekeeper. O bundle inclui o motor arm64, os avisos de licença e `Contents/Helpers/ParrotInput.app`. A assinatura é **ad hoc**, não Developer ID/notarizada. Mova o app para um local definitivo antes de abrir ou conceder permissões. Não desative Gatekeeper ou TCC.
+
+Na primeira abertura, o app baixa **Whisper small Q5_1 multilíngue** (190 MB), verifica o SHA-256 e carrega o motor. Deixe a janela aberta para acompanhar o progresso; **Tentar novamente** reinicia o preparo interrompido. O small íntegro não é baixado novamente. Se testou o candidato anterior com base, prepare o small uma vez antes de ficar offline; o arquivo do base não é sobrescrito. Autorize o microfone e adicione/ative **Flying Parrot** em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade. As duas permissões são necessárias. Se o macOS pedir, encerre e reabra o app.
+
+1. Com outro app em foco, posicione o cursor, segure **⌃⌥ Espaço**, fale e solte. **Esc** durante a sessão descarta somente o provisório. Um campo protegido ou foco/seleção perdidos cancelam a operação; não há colagem simulada via ⌘V.
+2. O ícone de onda na barra de menus leva a Histórico, Configurações, ocultar/mostrar Dock ou encerrar. Em Ditado, **Alterar…** grava um atalho com modificador; Esc preserva o anterior. Escolha o microfone, ou **Padrão do sistema** para acompanhar o macOS. Desligar **Mostrar prévia** mantém somente a onda durante a captura.
+3. **Vocabulário** adiciona a grafia desejada para uma pronúncia (a pessoal prevalece). **Histórico** exibe os textos finais, mais recentes primeiro. Copie ou apague por entrada; limpar tudo requer confirmação. Somente a ação de cópia ou o ditado final sem destino gravam na área de transferência.
+
+### Marcação nativa, não substituição AX
+
+No primeiro uso, escolha **Instalar e selecionar fonte** para autorizar a cópia do helper assinado para `~/Library/Input Methods/ParrotInput.app`, seu registro, habilitação e seleção pelo macOS. O app verifica o identificador da fonte selecionada e consulta o helper pareado antes de liberar o atalho pela primeira vez com prévia no cursor. Se o sistema não concluir, confira Entrada de Texto nos ajustes de teclado, selecione Flying Parrot e volte ao preparo. **Usar flutuante** é uma alternativa explícita, não confirmação de marcação. O mesmo preparo fica disponível em Configurações → Ditado. Para remover, volte à fonte de teclado habitual, remova Flying Parrot da lista e, se desejar, remova somente essa cópia de `ParrotInput.app`. Depois de atualizar/mover o app, repita a instalação explícita; versões diferentes não são sobrescritas automaticamente.
+
+- Com IMK ativo num cliente compatível e cursor sem seleção, o app fixa processo, elemento AX e cliente IMK. O helper chama `setMarkedText` na **cauda**; `insertText` confirma deltas na faixa possuída. Antes de cada escrita compara faixa, conteúdo e caret em UTF-16. O quarto avanço congela os dois primeiros intervalos. A indicação é a nativa do editor. Se a primeira marca for ignorada e o helper comprovar que documento e seleção estão intactos, a prévia passa à onda; o final é inserido uma vez pelo cliente fixado. A prova usa uma cópia transitória em memória de até 65.536 unidades UTF‑16. Sem essa prova, não há repetição. Se não puder confirmar a remoção no Esc, o app avisa para conferir o campo. Um editor que altera a operação ou perde a marca durante a sessão não recebe uma segunda tentativa cega.
+- Sem handshake nativo (inclusive com texto selecionado), apresenta as seis últimas palavras acima da onda e, quando o editor expõe `AXSelectedText` gravável, insere **só o final** na seleção original. Não substitui o valor do documento. Sem destino de escrita exposto, o final vai para o clipboard, com `transcript on clipboard`, e para o histórico. Nem todos os campos visualmente editáveis expõem essas APIs; esse limite precisa ser ensaiado por editor. Uma entrega rejeitada/ambígua não dispara reinserção, cópia surpresa ou gravação de sucesso.
+- O painel não ativa o app nem aceita cliques. O atalho usa eventos Carbon press/release. Só durante a sessão existe filtro de Esc; não há captura nem log de teclas normais fora dela. O helper IMK devolve eventos normais ao cliente sem decodificar ou registrar seu conteúdo.
+
+### Confiança local e privacidade
+
+O socket Unix vive no temporário privado do usuário. Em ambos os sentidos são verificados UID, audit token do kernel e CDHash do processo vivo via Security. A instalação explícita grava bookmark e pin do host em `~/Library/Application Support/FlyingParrot/Composition/input-pair.json`. O helper revalida assinatura/identificador do app referenciado e compara o próprio hash com o do helper **dentro daquele bundle íntegro**. O host verifica o peer contra sua cópia embutida; incompatibilidade impede marcação. A assinatura ad hoc vincula artefatos, não atesta o desenvolvedor. O pareamento pressupõe uma conta e uma instalação local confiáveis; não é uma defesa contra quem puder substituir simultaneamente o app e a configuração privada desse usuário. Nem PCM, parciais nem teclas fazem parte do pareamento.
+
+### Verificação e limites
+
+Os testes `MarkedTransactionTests` exercitam marca nativa em `NSTextView` real fora da tela, com vizinhos Unicode, avanço, Esc, seleção preexistente e perda da marca. Não exercitam um input method registrado em outro processo. `CompositionPairTests` e `CompositionSocketTests` verificam integridade do pareamento e aceitação/rejeição de peer local, separadamente de TCC e IMK. Veja [RUNTIME.md](RUNTIME.md) para o contrato de inferência real e o modelo fixado.
+
+**Ensaio manual ainda necessário:** no M1 com o modelo pronto, testar as duas permissões, dois microfones e fallback; em TextEdit com a fonte ativa, ditar por cinco avanços entre aspas, observar a marca, a confirmação e Esc antes/depois do quarto avanço; repetir com a fonte habitual, prévia desligada e foco não editável. Compare texto, seleção, clipboard e histórico antes/depois; troque de janela/campo durante a fala. Teste as frases PT/EN de SPEC.md offline e confira o Dock, menu, recorder e exclusão após reabrir. O app **não** deve ser considerado validado por FP-07/14 apenas pelos testes fora da tela.
+
+Para cronometrar sem gravar conteúdo, com o app encerrado, rode `env FLYING_PARROT_TIMING=1 '/Applications/Flying Parrot.app/Contents/MacOS/FlyingParrotApp'`. stderr traz relógio host em segundos e deltas em ms depois dos ACKs IMK/AX (`marked-ack`, `final-marked-ack`, `final-field-ack`); `floating-view-model` é publicação do estado SwiftUI, **não é medição de pixels visíveis**. Correlacione com a tela no ensaio; não substitua latência humana/M1 por tempo de inferência isolada.

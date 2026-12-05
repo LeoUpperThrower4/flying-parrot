@@ -1,0 +1,229 @@
+import AppKit
+import SwiftUI
+import AVFoundation
+import FlyingParrotCore
+import FlyingParrotRuntime
+import ParrotComposition
+
+enum SectionPage: String, CaseIterable { case dictation = "Ditado", vocabulary = "Vocabulário", history = "Histórico" }
+enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, loading, ready, failed(String) }
+
+@MainActor final class AppController: NSObject, ObservableObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    @Published private(set) var prefs = Preferences()
+    @Published private(set) var personal = [VocabularyEntry]()
+    @Published private(set) var history = [HistoryEntry]()
+    @Published var page: SectionPage = .dictation
+    @Published var setup: SetupState = .checking
+    @Published var message = ""
+    @Published var microphones = [Microphone]()
+    @Published var microphoneAllowed = false
+    @Published var axAllowed = false
+    @Published var recordingShortcut = false
+    @Published var saving = false
+    @Published private(set) var sourceActive = false
+    @Published private(set) var floatingChosen = UserDefaults.standard.bool(forKey: "floatingWithoutInputSource")
+    private var sourceVerifiedThisLaunch = false
+    var sourceHint: String { sourceActive ? "Fonte selecionada e conectada; o campo precisa aceitar texto marcado." : "Instale e selecione a fonte Flying Parrot para marcar texto no cursor." }
+    private let writes = PendingHistoryWrites()
+    private var terminating = false
+    private let indicator = Indicator(), models = ModelStore()
+    private var store: TextStore?, runtime: LiveDictation?, installTask: Task<Void, Never>?, helperHash: Data?
+    private var keys: GlobalHotkey?, assigned: Hotkey?, recorder: Any?, status: NSStatusItem?, settings: NSWindow?, onboarding: NSWindow?
+    private var session: UUID?, failureID: UUID?, target: FocusTarget?, focusTimer: Timer?, permissionTimer: Timer?
+    private var down = false, loaded = false
+    var shortcutLabel: String { prefs.hotkey.label }
+    var ready: Bool { setup == .ready && microphoneAllowed && axAllowed && loaded && (!prefs.previewEnabled || sourceVerifiedThisLaunch || floatingChosen) && !terminating }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let bundle = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { $0.processIdentifier != getpid() }) {
+            other.activate(); NSApp.terminate(nil); return
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); status = item
+        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flying Parrot"); item.button?.toolTip = "Flying Parrot"
+        let menu = NSMenu(); menu.delegate = self; item.menu = menu
+        let main = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu(title: "Flying Parrot"); appItem.submenu = appMenu; main.addItem(appItem)
+        appMenu.addItem(withTitle: "Configurações…", action: #selector(openPreferences), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Encerrar Flying Parrot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = NSMenu(title: "Editar"), editItem = NSMenuItem(); editItem.submenu = edit; main.addItem(editItem)
+        for (title, action, key) in [("Recortar", #selector(NSText.cut(_:)), "x"), ("Copiar", #selector(NSText.copy(_:)), "c"), ("Colar", #selector(NSText.paste(_:)), "v"), ("Selecionar tudo", #selector(NSText.selectAll(_:)), "a")] { edit.addItem(withTitle: title, action: action, keyEquivalent: key) }
+        NSApp.mainMenu = main
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(checkFocus), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        helperHash = try? CompositionLink.signingHash(of: CompositionLink.component)
+        refreshPermissions(); if !microphoneAllowed || !axAllowed { openSetup() }; permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshPermissions() } }
+        loadData()
+    }
+    func retrySetup() { message = ""; if loaded { installModel() } else { loadData() } }
+    private func loadData() {
+        setup = .checking
+        Task {
+            do {
+                let data = try TextStore.applicationSupport(); store = data
+                prefs = try await data.preferences(); personal = try await data.personalVocabulary(); history = try await data.history(); loaded = true
+                applyDock(); if prefs.previewEnabled && !sourceActive && !floatingChosen { openSetup() }; installModel()
+            } catch { setup = .failed(failureText(error)); openSetup(); report(error) }
+        }
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { ready ? openPreferences() : openSetup() }; return true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        terminating = true; cancel(); keys?.suspend()
+        guard !writes.isEmpty else { return .terminateNow }
+        Task { await writes.drain(); sender.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+    func applicationWillTerminate(_ notification: Notification) { cancel(); endRecorder(); installTask?.cancel(); keys = nil }
+    func applicationDidResignActive(_ notification: Notification) { endRecorder() }
+    func windowWillClose(_ notification: Notification) { if (notification.object as? NSWindow) === settings { endRecorder() } }
+    @objc private func sleeping() { cancel(); down = false }
+    @objc private func checkFocus() { guard let target else { return }; do { try target.validate() } catch { cancel(); indicator.message(AppIssue.focus.localizedDescription) } }
+    private func report(_ error: Error) { message = failureText(error); indicator.message(message, seconds: 4) }
+    private func failureText(_ error: Error) -> String {
+        switch error {
+        case ModelInstallError.insufficientSpace: return "Libere espaço para baixar e verificar o modelo."
+        case ModelInstallError.integrity: return "O arquivo recebido não passou pela verificação. Baixe novamente."
+        case ModelInstallError.invalidResponse: return "O servidor não entregou o modelo. Tente novamente quando houver conexão."
+        case is URLError: return "Download interrompido. Confira a conexão e tente novamente."
+        case MicrophoneError.noInput, MicrophoneError.unavailable: return "Não há uma entrada de áudio disponível. Conecte um microfone e tente novamente."
+        case MicrophoneError.interrupted: return "A captura foi interrompida. Verifique o microfone e inicie outro ditado."
+        case MicrophoneError.permission: return "Permita o microfone nos Ajustes do Sistema."
+        case is RecognitionError: return "O reconhecimento local não conseguiu concluir. Tente um novo ditado."
+        default: return error.localizedDescription
+        }
+    }
+    func installModel() {
+        guard loaded, installTask == nil else { return }; setup = .checking
+        installTask = Task { [self] in
+            defer { installTask = nil }
+            do {
+                let url = try await models.ensureReady { [weak self] progress in DispatchQueue.main.async {
+                    guard let self, self.installTask != nil, self.setup != .ready else { return }
+                    switch progress { case .checking: self.setup = .checking; case let .downloading(n, total): self.setup = .progress(n,total); if self.onboarding == nil { self.openSetup() }; case .verifying: self.setup = .verifying; case .ready: self.setup = .loading }
+                } }
+                let decoder = try await Task.detached(priority: .userInitiated) { try WhisperDecoder(model: url) }.value
+                runtime = LiveDictation(decoder: decoder) { [weak self] id, event in self?.receive(id, event) }; setup = .ready; refreshPermissions()
+            } catch { setup = .failed(failureText(error)); openSetup() }
+        }
+    }
+    private func registerKeys() throws {
+        if keys == nil { keys = try GlobalHotkey(); keys?.action = { [weak self] key, press, time in self?.key(key, pressed: press, at: time) } }
+    }
+    func refreshPermissions() {
+        if session == nil {
+            let active = InputSourceSetup.selected && helperHash.map { hash in
+                (try? CompositionSocket.client(helperHash: hash).request(.status)) == .accepted
+            } == true
+            if active { sourceVerifiedThisLaunch = true }
+            if active != sourceActive { sourceActive = active }
+        }
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, ax = AXIsProcessTrusted()
+        if mic != microphoneAllowed { microphoneAllowed = mic }; if ax != axAllowed { axAllowed = ax }
+        if ready && !recordingShortcut && !saving && assigned == nil {
+            do { try registerKeys(); try keys?.set(prefs.hotkey); assigned = prefs.hotkey; message = "" } catch { message = error.localizedDescription }
+        } else if !ready && assigned != nil { cancel(); keys?.suspend(); assigned = nil; down = false }
+    }
+    func allowMic() {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { Task { _ = await Microphone.requestPermission(); refreshPermissions() } }
+        else { openSystem("com.apple.preference.security?Privacy_Microphone") }
+    }
+    func openSystem(_ pane: String) { if let url = URL(string: "x-apple.systempreferences:" + pane) { NSWorkspace.shared.open(url) } }
+    func useFloatingSource() { floatingChosen = true; UserDefaults.standard.set(true, forKey: "floatingWithoutInputSource"); refreshPermissions() }
+    func installSource() {
+        do { try InputSourceSetup.install(); floatingChosen = false; UserDefaults.standard.removeObject(forKey: "floatingWithoutInputSource"); message = "Aguardando confirmação da fonte de entrada…"; refreshPermissions() }
+        catch { report(error); openSystem("com.apple.Keyboard-Settings.extension") }
+    }
+    private func key(_ key: UInt32, pressed: Bool, at time: Double) {
+        if key == 2 { if pressed { cancel() }; return }
+        if !pressed { down = false; if let session { indicator.stop(); runtime?.release(id: session, at: time) }; return }
+        guard !down else { return }; down = true
+        guard ready, session == nil, let runtime else { return }
+        do {
+            let pin = try FocusTarget(preview: prefs.previewEnabled, helperHash: helperHash); try pin.validate(); try keys?.armEscape()
+            guard let id = runtime.press(target: pin.target, previewEnabled: prefs.previewEnabled, vocabulary: Vocabulary(personal: personal), microphoneID: prefs.microphoneID, at: time) else { pin.cancel(); keys?.disarmEscape(); return }
+            session = id; target = pin; failureID = nil; indicator.start()
+            focusTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFocus() } }
+        } catch { report(error) }
+    }
+    private func cancel() {
+        guard let id = session else { return }; runtime?.cancel(id: id)
+        if session == id { target?.cancel(); finish() }
+    }
+    private func finish() { target = nil; session = nil; focusTimer?.invalidate(); focusTimer = nil; keys?.disarmEscape(); indicator.stop() }
+    private func receive(_ id: UUID, _ event: DictationEvent) {
+        if case let .failure(error) = event, session == id || failureID == id { report(error); failureID = nil; return }
+        guard session == id, let target else { return }
+        switch event {
+        case .failure: break
+        case let .input(_, fallback): if fallback && down { indicator.message("Usando o microfone padrão do Mac") }
+        case let .level(value): indicator.level(value)
+        case let .delivery(effects, timing):
+            var notice: String?
+            do {
+                for effect in effects {
+                    switch effect {
+                    case let .compose(delta, tail):
+                        if try target.compose(delta, tail, final: false) == .firstMarkIgnored {
+                            guard runtime?.useFloatingPreview(id: id) == true else { throw AppIssue.delivery }
+                            if down { indicator.preview = tail.split(whereSeparator: \.isWhitespace).suffix(6).joined(separator: " "); DeliveryTrace.point("floating-view-model", timing) }
+                        } else { DeliveryTrace.point("marked-ack", timing) }
+                    case let .finishMarked(tail): _ = try target.compose(tail, "", final: true); DeliveryTrace.point("final-marked-ack", timing)
+                    case .cancelMarked: if !target.cancel() { notice = "O editor não confirmou a remoção da prévia. Confira o campo." }
+                    case let .floatingPreview(words): try target.validate(); if down { indicator.preview = words; DeliveryTrace.point("floating-view-model", timing) }
+                    case let .insertFinal(words): try target.insert(words); DeliveryTrace.point("final-field-ack", timing)
+                    case let .clipboard(words, note): try target.validate(); try Self.copyText(words); DeliveryTrace.point("final-clipboard-ack", timing); notice = note
+                    case let .record(completion):
+                        if let store { writes.enqueue { [self] in do { try await store.record(completion); history = try await store.history() } catch { report(error) } } }
+                    case .ended: failureID = id; finish(); if let notice { indicator.message(notice) }
+                    }
+                }
+            } catch { target.cancel(); cancel(); report(error) }
+        }
+    }
+    private static func copyText(_ text: String) throws {
+        let board = NSPasteboard.general; board.clearContents(); guard board.setString(text, forType: .string) else { throw AppIssue.delivery }
+    }
+    func copy(_ text: String) { do { try Self.copyText(text); indicator.message("Texto copiado", seconds: 1.5) } catch { report(error) } }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems(); menu.addItem(withTitle: "Flying Parrot", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: ready && assigned != nil ? "Pronto para ditar offline" : "Configurar ditado…", action: ready && assigned != nil ? nil : #selector(openSetup), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Segure \(shortcutLabel) para falar", action: nil, keyEquivalent: ""); menu.addItem(.separator())
+        for (title, action, key) in [("Histórico", #selector(openHistory), ""), ("Configurações…", #selector(openPreferences), ","), (prefs.hideDockIcon ? "Mostrar ícone do Dock" : "Ocultar ícone do Dock", #selector(toggleDock), "")] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }; menu.addItem(.separator()); menu.addItem(withTitle: "Encerrar Flying Parrot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+    private func window<V: View>(_ title: String, _ size: NSSize, content: V, resizable: Bool) -> NSWindow {
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]; if resizable { style.insert(.resizable) }
+        let w = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
+        w.title = title; w.contentView = NSHostingView(rootView: content); w.setContentSize(size); w.contentMinSize = size; w.isReleasedWhenClosed = false; w.delegate = self; w.center(); return w
+    }
+    @objc func openSetup() { if onboarding == nil { onboarding = window("Flying Parrot", .init(width: 474, height: 490), content: SetupView(model: self), resizable: false) }; NSApp.activate(ignoringOtherApps: true); onboarding?.makeKeyAndOrderFront(nil) }
+    @objc func openHistory() { page = .history; showSettings() }
+    @objc func openPreferences() { page = .dictation; showSettings() }
+    private func showSettings() { microphones = Microphone.available(); if settings == nil { settings = window("Flying Parrot", .init(width: 744, height: 482), content: PreferencesView(model: self), resizable: true) }; NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil) }
+    func refreshDevices() { microphones = Microphone.available() }
+    @objc func toggleDock() { changePrefs { $0.hideDockIcon.toggle() } }
+    private func applyDock() { NSApp.setActivationPolicy(prefs.hideDockIcon ? .accessory : .regular) }
+    func changePrefs(_ edit: (inout Preferences) -> Void) {
+        guard loaded, let store, !saving else { return }; var next = prefs; edit(&next); saving = true
+        Task { do { try await store.savePreferences(next); prefs = next; applyDock() } catch { report(error) }; saving = false; refreshPermissions() }
+    }
+    func recordShortcut() {
+        guard loaded, !saving, !recordingShortcut else { return }; recordingShortcut = true; keys?.suspend(); assigned = nil
+        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.settings else { return event }; if event.keyCode == 53 { self.endRecorder(); return nil }
+            var mods = Set<Hotkey.Modifier>(); let f = event.modifierFlags
+            if f.contains(.command) { mods.insert(.command) }; if f.contains(.option) { mods.insert(.option) }; if f.contains(.control) { mods.insert(.control) }; if f.contains(.shift) { mods.insert(.shift) }
+            guard !mods.isEmpty && !event.isARepeat else { return nil }; let key = Hotkey(keyCode: event.keyCode, modifiers: mods)
+            do { try self.registerKeys(); try self.keys?.set(key); self.keys?.suspend(); self.changePrefs { $0.hotkey = key }; self.endRecorder(refresh: false) } catch { self.message = AppIssue.hotkey.localizedDescription }; return nil
+        }
+    }
+    func endRecorder(refresh: Bool = true) { if let recorder { NSEvent.removeMonitor(recorder); self.recorder = nil }; recordingShortcut = false; if refresh { refreshPermissions() } }
+    func saveWords(_ entries: [VocabularyEntry]) {
+        guard loaded, let store, !saving else { return }; saving = true
+        Task { defer { saving = false }; do { try await store.savePersonalVocabulary(entries); personal = entries } catch { report(error) } }
+    }
+    func erase(_ id: UUID?) {
+        guard let store, !saving else { return }; saving = true
+        Task { defer { saving = false }; do { if let id { try await store.deleteHistoryEntry(id: id) } else { try await store.clearHistory() }; history = try await store.history() } catch { report(error) } }
+    }
+}

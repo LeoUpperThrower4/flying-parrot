@@ -1,0 +1,52 @@
+name: Prepare draft macOS release
+
+# Manually select an existing v* tag. This workflow never publishes a release.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check host, spec and tests (no weights)
+        run: |
+          test "$(uname -m)" = arm64
+          echo '88f49017e8423353a858565e65fe75a90f31f4757b695ade740760c148f950a6  SPEC.md' | shasum -a 256 -c -
+          swift test --jobs 2
+          sh Scripts/test-embedded-runtime.sh
+      - name: Build and verify mounted DMG
+        run: |
+          ./comando dist/release
+          sh Scripts/test-package.sh dist/release/Flying-Parrot-arm64.dmg
+          (cd dist/release && shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: |
+            dist/release/Flying-Parrot-arm64.dmg
+            dist/release/SHA256SUMS
+          if-no-files-found: error
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64
+      - name: Attach verified assets to a new draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" Flying-Parrot-arm64.dmg SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Flying Parrot $TAG" \
+            --notes 'Apple Silicon, macOS 13.3+. Baixe o DMG e SHA256SUMS; confira a soma antes de abrir. Veja instalação e autorização individual do Gatekeeper no README desta revisão. Assinatura ad hoc, sem notarização. Modelo multilíngue baixado pelo app na primeira abertura.'
