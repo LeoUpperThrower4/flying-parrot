@@ -33,7 +33,7 @@ struct SetupView: View {
                 HStack { Text("Esc cancela a parte provisória.").font(.callout).foregroundStyle(.secondary); Spacer(); Button("Configurar prévia no cursor…", action: model.openPreferences) }
             case let .failed(reason):
                 Heading(title: "Preparo interrompido", caption: "O modelo é necessário para reconhecer a fala localmente. Confira a conexão e o espaço disponível neste Mac.")
-                Divider(); Text(reason).foregroundStyle(.secondary).textSelection(.enabled); Spacer(); Button("Tentar novamente", action: model.retrySetup).buttonStyle(.borderedProminent)
+                Divider(); Text(reason).foregroundStyle(.secondary).textSelection(.enabled); Button("Tentar novamente", action: model.retrySetup).buttonStyle(.borderedProminent)
             default:
                 Heading(title: "Ditado local no Mac", caption: "Um único download prepara o reconhecimento offline. Sua voz não sai do computador.")
                 Divider(); VStack(alignment: .leading, spacing: 10) {
@@ -43,10 +43,10 @@ struct SetupView: View {
                     case .loading: busy("Preparando o reconhecimento local…")
                     default: busy("Conferindo o modelo neste Mac…")
                     }
-                }; Spacer(); Text("Assim que o modelo estiver pronto, permita o acesso ao microfone e ao campo de texto.").foregroundStyle(.secondary)
+                }; Text("Assim que o modelo estiver pronto, permita o acesso ao microfone e ao campo de texto.").foregroundStyle(.secondary)
             }
             if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).font(.callout).lineLimit(3) }
-        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).tint(actionGreen)
+        }.padding(28).frame(width: 474, alignment: .leading).fixedSize(horizontal: false, vertical: true).tint(actionGreen)
     }
     private var allowed: some View { Label("Permitido", systemImage: "checkmark").foregroundStyle(actionGreen).font(.callout) }
     private func busy(_ label: String) -> some View { HStack(spacing: 10) { ProgressView().controlSize(.small); Text(label) } }

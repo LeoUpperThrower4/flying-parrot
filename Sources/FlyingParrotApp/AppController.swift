@@ -192,15 +192,20 @@ enum SetupState: Equatable { case checking, progress(Int64, Int64), verifying, l
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }; menu.addItem(.separator()); menu.addItem(withTitle: "Encerrar Flying Parrot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
-    private func window<V: View>(_ title: String, _ size: NSSize, content: V, resizable: Bool) -> NSWindow {
-        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]; if resizable { style.insert(.resizable) }
+    private func window<V: View>(_ title: String, minimumSize: NSSize? = nil, content: V) -> NSWindow {
+        let host = NSHostingView(rootView: content)
+        let size = minimumSize ?? host.fittingSize
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        if minimumSize != nil { style.insert(.resizable) }
         let w = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
-        w.title = title; w.contentView = NSHostingView(rootView: content); w.setContentSize(size); w.contentMinSize = size; w.isReleasedWhenClosed = false; w.delegate = self; w.center(); return w
+        w.title = title; w.contentView = host; w.setContentSize(size)
+        if let minimumSize { w.contentMinSize = minimumSize }
+        w.isReleasedWhenClosed = false; w.delegate = self; w.center(); return w
     }
-    @objc func openSetup() { if onboarding == nil { onboarding = window("Flying Parrot", .init(width: 474, height: 490), content: SetupView(model: self), resizable: false) }; NSApp.activate(ignoringOtherApps: true); onboarding?.makeKeyAndOrderFront(nil) }
+    @objc func openSetup() { if onboarding == nil { onboarding = window("Flying Parrot", content: SetupView(model: self)) }; NSApp.activate(ignoringOtherApps: true); onboarding?.makeKeyAndOrderFront(nil) }
     @objc func openHistory() { page = .history; showSettings() }
     @objc func openPreferences() { page = .dictation; showSettings() }
-    private func showSettings() { microphones = Microphone.available(); if settings == nil { settings = window("Flying Parrot", .init(width: 744, height: 482), content: PreferencesView(model: self), resizable: true) }; NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil) }
+    private func showSettings() { microphones = Microphone.available(); if settings == nil { settings = window("Flying Parrot", minimumSize: .init(width: 744, height: 482), content: PreferencesView(model: self)) }; NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil) }
     func refreshDevices() { microphones = Microphone.available() }
     @objc func toggleDock() { changePrefs { $0.hideDockIcon.toggle() } }
     private func applyDock() { NSApp.setActivationPolicy(prefs.hideDockIcon ? .accessory : .regular) }
